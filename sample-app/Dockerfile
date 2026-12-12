@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 # Create non-root user
 RUN useradd -m -u 1000 appuser

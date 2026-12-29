@@ -17,78 +17,19 @@ prometheus:
             requests:
               storage: 10Gi
     
-    # Resources
-    resources:
-      requests:
-        cpu: 500m
-        memory: 2Gi
-      limits:
-        cpu: 1000m
-        memory: 4Gi
-    
-    # Scrape configs
-    additionalScrapeConfigs:
-      - job_name: 'kubernetes-pods'
-        kubernetes_sd_configs:
-          - role: pod
-        relabel_configs:
-          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
-            action: keep
-            regex: true
-          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
-            action: replace
-            target_label: __metrics_path__
-            regex: (.+)
-          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
-            action: replace
-            regex: ([^:]+)(?::\d+)?;(\d+)
-            replacement: $1:$2
-            target_label: __address__
-
 grafana:
   enabled: true
-  
-  service:
-    type: LoadBalancer
-    port: 80
   
   persistence:
     enabled: true
     size: 5Gi
-  
-  datasources:
-    datasources.yaml:
-      apiVersion: 1
-      datasources:
-        - name: Prometheus
-          type: prometheus
-          url: http://prometheus-kube-prometheus-prometheus:9090
-          isDefault: true
-          editable: true
-        - name: Loki
-          type: loki
-          url: http://loki:3100
-          editable: true
-  
-  dashboardProviders:
-    dashboardproviders.yaml:
-      apiVersion: 1
-      providers:
-        - name: 'default'
-          orgId: 1
-          folder: ''
-          type: file
-          disableDeletion: false
-          editable: true
-          options:
-            path: /var/lib/grafana/dashboards/default
-  
-  dashboards:
-    default:
-      self-healing:
-        gnetId: 315
-        revision: 3
-        datasource: Prometheus
+
+  # The chart provisions the Prometheus datasource and loads dashboard ConfigMaps itself
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      url: http://loki:3100
+      access: proxy
 
 alertmanager:
   enabled: true

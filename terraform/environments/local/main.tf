@@ -1,10 +1,11 @@
+# Platform charts for a Kind or Minikube cluster. State stays in this directory.
 terraform {
-  required_version = ">= 1.5.0"
+  required_version = ">= 1.10.0"
 
   required_providers {
     kubernetes = {
       source  = "hashicorp/kubernetes"
-      version = "~> 2.23"
+      version = "~> 2.38"
     }
     helm = {
       source  = "hashicorp/helm"
@@ -18,18 +19,23 @@ terraform {
 }
 
 provider "kubernetes" {
-  config_path = "~/.kube/config"
+  config_path    = var.kubeconfig_path
+  config_context = var.kube_context
 }
 
 provider "helm" {
   kubernetes = {
-    config_path = "~/.kube/config"
+    config_path    = var.kubeconfig_path
+    config_context = var.kube_context
   }
 }
 
 # Workloads, namespaces, RBAC and network policies are Kustomize manifests
 # (kubernetes/overlays); Terraform owns infrastructure and platform charts only.
 module "monitoring" {
-  source  = "./modules/monitoring"
-  enabled = var.enable_monitoring
+  count  = var.enable_monitoring ? 1 : 0
+  source = "../../modules/monitoring"
+
+  prometheus_memory_request = "512Mi"
+  prometheus_memory_limit   = "1Gi"
 }

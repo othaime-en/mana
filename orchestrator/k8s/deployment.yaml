@@ -165,6 +165,8 @@ kind: Service
 metadata:
   name: orchestrator-service
   namespace: orchestrator
+  labels:
+    app: orchestrator
 spec:
   selector:
     app: orchestrator

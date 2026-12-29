@@ -29,6 +29,9 @@ case "$url" in
   http://app.test/*) echo "$url" >> "$STUB_DIR/load" ;;
   */metrics) printf 'mana_recovery_duration_seconds_sum{namespace="production"} 2.5\\nmana_recovery_duration_seconds_count{namespace="production"} 1\\n' ;;
   */deployment/*)
+    if [[ -n ${STUB_AWAIT_LOAD:-} ]]; then
+      for _ in $(seq 500); do [[ -s "$STUB_DIR/load" ]] && break; /bin/sleep 0.01; done
+    fi
     index=$(cat "$STUB_DIR/polls" 2>/dev/null || echo 0)
     echo $((index + 1)) > "$STUB_DIR/polls"
     IFS=, read -ra states <<< "$STUB_STATES"
@@ -274,7 +277,7 @@ def test_the_pipeline_reports_success_for_a_version_only_prometheus_can_fault(ru
 def test_requests_are_sent_while_waiting_and_stop_when_the_script_ends(run):
     import time
 
-    result, tmp = run("errors", "--yes", "--load-url", LOAD, STUB_ROLLOUT_EXIT="0", STUB_STATES="rolling_back,rolling_back,rolled_back")
+    result, tmp = run("errors", "--yes", "--load-url", LOAD, STUB_ROLLOUT_EXIT="0", STUB_STATES="rolling_back,rolling_back,rolled_back", STUB_AWAIT_LOAD="1")
 
     assert result.returncode == 0, result.stderr
     sent = len(lines(tmp, "load"))

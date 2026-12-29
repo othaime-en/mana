@@ -1,339 +1,142 @@
-#!/bin/bash
-# Complete deployment automation script
+#!/usr/bin/env bash
+# Deploy Mana to one environment: platform (Terraform), then workloads (Kustomize).
+# Re-running it never changes which version is live unless you name an image, so
+# it cannot undo a rollback.
+set -euo pipefail
 
-set -e
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LOCAL_APP_IMAGE="sample-app:1.0.0"
+LOCAL_ORCHESTRATOR_IMAGE="orchestrator:latest"
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+usage() {
+  cat <<'USAGE'
+Usage: scripts/deploy.sh [--env local|dev|production] [options]
 
-# Configuration
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-NAMESPACE="${NAMESPACE:-production}"
-APP_VERSION="${APP_VERSION:-1.0.0}"
-DEPLOY_TIMEOUT="${DEPLOY_TIMEOUT:-600}"
+  --env NAME                Environment (default: local)
+  --app-image REF           Sample app image to run (default: keep the live one)
+  --orchestrator-image REF  Orchestrator image to run (default: keep the live one)
+  --skip-platform           Do not run Terraform
+  --skip-monitoring         Local only: platform without the monitoring stack
+  --skip-build              Local only: do not build or load images
+  --no-wait                 Do not wait for the rollouts
+  --any-context             Do not check that the kubectl context matches --env
+  -h, --help                Show this help
 
-# Functions
-log_info() {
-    echo -e "${BLUE}[INFO]${NC} $1"
+dev and production need TF_STATE_BUCKET (see scripts/terraform.sh), an existing
+cluster (terraform layer "cluster") and images in a registry; pin them by digest,
+for example --app-image ghcr.io/owner/mana/sample-app:v1a2b3c4@sha256:...
+USAGE
 }
 
-log_success() {
-    echo -e "${GREEN}[SUCCESS]${NC} $1"
+die() { echo "Error: $*" >&2; exit 1; }
+log() { echo "==> $*"; }
+
+environment=local app_image="" orchestrator_image=""
+platform=true monitoring=true build=true wait_rollout=true check_context=true
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h | --help) usage; exit 0 ;;
+    --env) [[ $# -ge 2 ]] || die "--env needs a value"; environment=$2; shift 2 ;;
+    --app-image) [[ $# -ge 2 ]] || die "--app-image needs a value"; app_image=$2; shift 2 ;;
+    --orchestrator-image) [[ $# -ge 2 ]] || die "--orchestrator-image needs a value"; orchestrator_image=$2; shift 2 ;;
+    --skip-platform) platform=false; shift ;;
+    --skip-monitoring) monitoring=false; shift ;;
+    --skip-build) build=false; shift ;;
+    --no-wait) wait_rollout=false; shift ;;
+    --any-context) check_context=false; shift ;;
+    *) usage >&2; die "unknown option: $1" ;;
+  esac
+done
+
+[[ $environment =~ ^(local|dev|production)$ ]] || die "--env must be local, dev or production"
+image_pattern='^[A-Za-z0-9][A-Za-z0-9._/:@-]*$'
+for image in "$app_image" "$orchestrator_image"; do
+  [[ -z $image || $image =~ $image_pattern ]] || die "invalid image reference: $image"
+done
+command -v kubectl >/dev/null || die "kubectl is required"
+
+context=$(kubectl config current-context 2>/dev/null) || die "kubectl has no current context"
+if $check_context; then
+  case $environment in
+    local) [[ $context == kind-* || $context == minikube ]] || die "context $context is not a local cluster" ;;
+    *) [[ $context == *"mana-$environment" ]] || die "context $context is not the mana-$environment cluster" ;;
+  esac
+fi
+
+if [[ $environment == local ]] && $build; then
+  command -v docker >/dev/null || die "docker is required to build images (or use --skip-build)"
+  log "Building images"
+  docker build -t "$LOCAL_APP_IMAGE" "$ROOT/sample-app"
+  docker build -t "$LOCAL_ORCHESTRATOR_IMAGE" "$ROOT/orchestrator"
+  if [[ $context == kind-* ]]; then
+    kind load docker-image "$LOCAL_APP_IMAGE" "$LOCAL_ORCHESTRATOR_IMAGE" --name "${context#kind-}"
+  elif [[ $context == minikube ]]; then
+    minikube image load "$LOCAL_APP_IMAGE"
+    minikube image load "$LOCAL_ORCHESTRATOR_IMAGE"
+  fi
+fi
+
+if $platform; then
+  log "Applying the platform with Terraform"
+  if [[ $environment == local ]]; then
+    terraform="${TERRAFORM:-terraform}"
+    dir="$ROOT/terraform/environments/local"
+    "$terraform" -chdir="$dir" init -input=false
+    "$terraform" -chdir="$dir" apply -var="kube_context=$context" -var="enable_monitoring=$monitoring"
+  else
+    "$ROOT/scripts/terraform.sh" "$environment" platform apply
+  fi
+fi
+
+render_dir=$(mktemp -d "$ROOT/kubernetes/.render-XXXXXX")
+trap 'rm -rf "$render_dir"' EXIT
+
+live() { # namespace deployment jsonpath
+  kubectl -n "$1" get deployment "$2" -o "jsonpath=$3" 2>/dev/null || true
 }
 
-log_warning() {
-    echo -e "${YELLOW}[WARNING]${NC} $1"
+patches=""
+pin() { # namespace deployment requested-image
+  local namespace=$1 name=$2 image=$3 version=""
+  if [[ -z $image ]]; then
+    image=$(live "$namespace" "$name" "{.spec.template.spec.containers[?(@.name==\"$name\")].image}")
+    [[ -n $image ]] || return 0
+    version=$(live "$namespace" "$name" '{.spec.template.metadata.labels.version}')
+    log "Keeping $namespace/$name on $image"
+  fi
+  patches+="  - target: {kind: Deployment, name: $name, namespace: $namespace}
+    patch: |-
+      - {op: replace, path: /spec/template/spec/containers/0/image, value: \"$image\"}
+"
+  if [[ -n $version ]]; then
+    patches+="      - {op: add, path: /metadata/labels/version, value: \"$version\"}
+      - {op: add, path: /spec/template/metadata/labels/version, value: \"$version\"}
+"
+  fi
 }
 
-log_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
-}
+pin production sample-app "$app_image"
+pin staging sample-app "$app_image"
+pin orchestrator orchestrator "$orchestrator_image"
 
-check_prerequisites() {
-    log_info "Checking prerequisites..."
-    
-    local missing_tools=()
-    
-    for tool in kubectl docker helm terraform; do
-        if ! command -v $tool &> /dev/null; then
-            missing_tools+=($tool)
-        fi
-    done
-    
-    if [ ${#missing_tools[@]} -ne 0 ]; then
-        log_error "Missing required tools: ${missing_tools[*]}"
-        log_info "Please install the missing tools and try again"
-        exit 1
-    fi
-    
-    # Check kubectl connection
-    if ! kubectl cluster-info &> /dev/null; then
-        log_error "Cannot connect to Kubernetes cluster"
-        exit 1
-    fi
-    
-    log_success "All prerequisites met"
-}
+{
+  printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../overlays/%s\n' "$environment"
+  [[ -z $patches ]] || printf 'patches:\n%s' "$patches"
+} >"$render_dir/kustomization.yaml"
 
-setup_infrastructure() {
-    log_info "Setting up infrastructure with Terraform..."
-    
-    cd "$PROJECT_ROOT/terraform"
-    
-    # Initialize Terraform
-    terraform init
-    
-    # Plan
-    terraform plan -out=tfplan
-    
-    # Apply
-    terraform apply tfplan
-    
-    rm tfplan
-    
-    log_success "Infrastructure setup complete"
-}
+log "Applying kubernetes/overlays/$environment"
+kubectl kustomize "$render_dir" >"$render_dir/rendered.yaml"
+kubectl apply -f "$render_dir/rendered.yaml"
 
-build_images() {
-    log_info "Building Docker images..."
-    
-    # Build sample app
-    log_info "Building sample-app:${APP_VERSION}..."
-    docker build \
-        -t sample-app:${APP_VERSION} \
-        -f "$PROJECT_ROOT/sample-app/Dockerfile" \
-        "$PROJECT_ROOT/sample-app"
-    
-    # Build orchestrator
-    log_info "Building orchestrator:latest..."
-    docker build \
-        -t orchestrator:latest \
-        -f "$PROJECT_ROOT/orchestrator/Dockerfile" \
-        "$PROJECT_ROOT/orchestrator"
-    
-    # Load images to cluster (for Minikube/Kind)
-    if command -v minikube &> /dev/null && minikube status &> /dev/null; then
-        log_info "Loading images to Minikube..."
-        minikube image load sample-app:${APP_VERSION}
-        minikube image load orchestrator:latest
-    elif command -v kind &> /dev/null; then
-        log_info "Loading images to Kind..."
-        kind load docker-image sample-app:${APP_VERSION}
-        kind load docker-image orchestrator:latest
-    fi
-    
-    log_success "Images built successfully"
-}
+"$ROOT/scripts/create-secrets.sh"
 
-deploy_redis() {
-    log_info "Deploying Redis..."
-    
-    helm repo add bitnami https://charts.bitnami.com/bitnami
-    helm repo update
-    
-    helm upgrade --install redis bitnami/redis \
-        --namespace orchestrator \
-        --set auth.enabled=false \
-        --set master.persistence.size=1Gi \
-        --wait
-    
-    log_success "Redis deployed"
-}
+if $wait_rollout; then
+  log "Waiting for the rollouts"
+  kubectl -n orchestrator rollout status statefulset/redis --timeout=300s
+  kubectl -n orchestrator rollout status deployment/orchestrator --timeout=300s
+  kubectl -n production rollout status deployment/sample-app --timeout=300s
+  kubectl -n staging rollout status deployment/sample-app --timeout=300s
+fi
 
-deploy_orchestrator() {
-    log_info "Deploying Self-Healing Orchestrator..."
-    
-    kubectl apply -f "$PROJECT_ROOT/orchestrator/k8s/" -n orchestrator
-    
-    # Wait for orchestrator to be ready
-    kubectl wait --for=condition=available --timeout=${DEPLOY_TIMEOUT}s \
-        deployment/orchestrator -n orchestrator
-    
-    log_success "Orchestrator deployed"
-}
-
-deploy_sample_app() {
-    log_info "Deploying Sample Application to ${NAMESPACE}..."
-    
-    # Update image version in manifests
-    sed -i.bak "s|sample-app:.*|sample-app:${APP_VERSION}|g" \
-        "$PROJECT_ROOT/sample-app/k8s/deployment.yaml"
-    
-    # Apply manifests
-    kubectl apply -f "$PROJECT_ROOT/sample-app/k8s/" -n ${NAMESPACE}
-    
-    # Wait for deployment
-    kubectl wait --for=condition=available --timeout=${DEPLOY_TIMEOUT}s \
-        deployment/sample-app -n ${NAMESPACE}
-    
-    # Restore original file
-    mv "$PROJECT_ROOT/sample-app/k8s/deployment.yaml.bak" \
-       "$PROJECT_ROOT/sample-app/k8s/deployment.yaml"
-    
-    log_success "Sample application deployed"
-}
-
-verify_deployment() {
-    log_info "Verifying deployment..."
-    
-    # Check pod status
-    log_info "Pod status:"
-    kubectl get pods -n ${NAMESPACE} -l app=sample-app
-    
-    # Check service
-    log_info "Service status:"
-    kubectl get svc -n ${NAMESPACE} sample-app-service
-    
-    # Health check
-    log_info "Running health check..."
-    POD_NAME=$(kubectl get pods -n ${NAMESPACE} -l app=sample-app -o jsonpath='{.items[0].metadata.name}')
-    
-    kubectl exec -n ${NAMESPACE} $POD_NAME -- curl -f http://localhost:5000/health
-    
-    if [ $? -eq 0 ]; then
-        log_success "Health check passed"
-    else
-        log_error "Health check failed"
-        exit 1
-    fi
-    
-    # Get deployment info
-    log_info "Deployment information:"
-    kubectl describe deployment sample-app -n ${NAMESPACE} | grep -A 10 "^Conditions:"
-}
-
-setup_monitoring() {
-    log_info "Setting up monitoring stack..."
-    
-    # Deploy monitoring components via Terraform
-    cd "$PROJECT_ROOT/terraform"
-    terraform apply -auto-approve -var="enable_monitoring=true"
-    
-    # Wait for Grafana to be ready
-    log_info "Waiting for Grafana to be ready..."
-    kubectl wait --for=condition=ready pod \
-        -l app.kubernetes.io/name=grafana \
-        -n monitoring \
-        --timeout=300s
-    
-    log_success "Monitoring stack deployed"
-    
-    # Get Grafana credentials
-    log_info "Grafana credentials:"
-    echo "  Username: admin"
-    echo "  Password: admin123"
-    echo "  URL: kubectl port-forward -n monitoring svc/prometheus-grafana 3000:80"
-}
-
-run_smoke_tests() {
-    log_info "Running smoke tests..."
-    
-    # Port forward to service
-    kubectl port-forward -n ${NAMESPACE} svc/sample-app-service 8080:80 &
-    PF_PID=$!
-    
-    sleep 5
-    
-    # Test endpoints
-    local failed=0
-    
-    if curl -f http://localhost:8080/health > /dev/null 2>&1; then
-        log_success "Health endpoint: OK"
-    else
-        log_error "Health endpoint: FAILED"
-        failed=1
-    fi
-    
-    if curl -f http://localhost:8080/ > /dev/null 2>&1; then
-        log_success "Root endpoint: OK"
-    else
-        log_error "Root endpoint: FAILED"
-        failed=1
-    fi
-    
-    if curl -f http://localhost:8080/api/data > /dev/null 2>&1; then
-        log_success "API endpoint: OK"
-    else
-        log_error "API endpoint: FAILED"
-        failed=1
-    fi
-    
-    # Cleanup
-    kill $PF_PID
-    
-    if [ $failed -eq 1 ]; then
-        log_error "Smoke tests failed"
-        exit 1
-    fi
-    
-    log_success "All smoke tests passed"
-}
-
-print_access_info() {
-    log_info "=================================================="
-    log_success "Deployment Complete!"
-    log_info "=================================================="
-    echo ""
-    log_info "Access Information:"
-    echo ""
-    echo "Sample Application:"
-    echo "  kubectl port-forward -n ${NAMESPACE} svc/sample-app-service 8080:80"
-    echo "  Then visit: http://localhost:8080"
-    echo ""
-    echo "Orchestrator API:"
-    echo "  kubectl port-forward -n orchestrator svc/orchestrator-service 8000:8000"
-    echo "  Then visit: http://localhost:8000/docs"
-    echo ""
-    echo "Grafana Dashboard:"
-    echo "  kubectl port-forward -n monitoring svc/prometheus-grafana 3000:80"
-    echo "  Then visit: http://localhost:3000"
-    echo "  Username: admin, Password: admin123"
-    echo ""
-    echo "Prometheus:"
-    echo "  kubectl port-forward -n monitoring svc/prometheus-kube-prometheus-prometheus 9090:9090"
-    echo "  Then visit: http://localhost:9090"
-    echo ""
-    log_info "=================================================="
-}
-
-# Main deployment flow
-main() {
-    log_info "Starting deployment process..."
-    echo ""
-    
-    check_prerequisites
-    
-    # Parse arguments
-    while [[ $# -gt 0 ]]; do
-        case $1 in
-            --skip-infra)
-                SKIP_INFRA=true
-                shift
-                ;;
-            --skip-monitoring)
-                SKIP_MONITORING=true
-                shift
-                ;;
-            --namespace)
-                NAMESPACE="$2"
-                shift 2
-                ;;
-            --version)
-                APP_VERSION="$2"
-                shift 2
-                ;;
-            *)
-                log_error "Unknown option: $1"
-                exit 1
-                ;;
-        esac
-    done
-    
-    # Execute deployment steps
-    if [ -z "$SKIP_INFRA" ]; then
-        setup_infrastructure
-    fi
-    
-    build_images
-    deploy_redis
-    deploy_orchestrator
-    deploy_sample_app
-    verify_deployment
-    
-    if [ -z "$SKIP_MONITORING" ]; then
-        setup_monitoring
-    fi
-    
-    run_smoke_tests
-    print_access_info
-    
-    log_success "Deployment completed successfully!"
-}
-
-# Run main function
-main "$@"
+log "Done. Orchestrator: kubectl -n orchestrator port-forward svc/orchestrator-service 8000:8000"

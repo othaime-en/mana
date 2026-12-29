@@ -42,3 +42,4 @@ site/
 *.tfstate.*
 *.tfplan
 tfplan
+kubernetes/.render-*/

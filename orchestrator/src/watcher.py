@@ -108,7 +108,7 @@ def image_version(reference) -> str:
     """
     The label a rollout's image goes by: its tag, else a short digest, else "latest"
 
-    An image pinned by digest or without a tag cannot be matched to a rollback
+    An image without a tag cannot be matched to a rollback
     target, so the policy turns a rollback for it into an alert instead of
     skipping the rollout; the label still names it.
     """

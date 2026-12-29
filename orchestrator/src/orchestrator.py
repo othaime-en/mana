@@ -92,6 +92,9 @@ class ContainerNotFoundError(Exception):
     """The Deployment has no container Mana can identify as the application"""
 
 
+REVISION_ANNOTATION = "deployment.kubernetes.io/revision"
+
+
 class RollbackError(Exception):
     """A rollback patch was accepted but did not produce the expected image"""
 
@@ -1054,7 +1057,8 @@ class SelfHealingOrchestrator:
         """
         Read the image tag the Deployment is running now
 
-        Returns None when the image is pinned by digest or has no tag.
+        The tag names the version, with or without a digest behind it. Returns
+        None when the image has no tag.
         Raises ApiException or ContainerNotFoundError when it cannot be read.
         """
         deployment = self.k8s_apps.read_namespaced_deployment(
@@ -1062,8 +1066,47 @@ class SelfHealingOrchestrator:
             namespace=namespace
         )
         container = find_container(deployment, deployment_name)
-        reference = split_image_reference(container.image)
-        return reference.tag if reference.digest is None else None
+        return split_image_reference(container.image).tag
+    
+    def find_deployed_image(
+        self,
+        namespace: str,
+        deployment_name: str,
+        container_name: str,
+        repository: str,
+        tag: str
+    ) -> Optional[str]:
+        """
+        The exact image reference the Deployment last ran under a tag
+
+        Read from its ReplicaSets, newest revision first, so a rollback reuses
+        the digest that ran instead of whatever the tag points at now. Returns
+        None when no ReplicaSet ran that tag or they cannot be listed.
+        """
+        try:
+            replicasets = self.k8s_apps.list_namespaced_replica_set(
+                namespace=namespace,
+                label_selector=f"app={deployment_name}"
+            )
+            newest_first = sorted(
+                replicasets.items,
+                key=lambda rs: int(
+                    (rs.metadata.annotations or {}).get(REVISION_ANNOTATION, 0)
+                ),
+                reverse=True
+            )
+            for replicaset in newest_first:
+                for container in replicaset.spec.template.spec.containers:
+                    reference = split_image_reference(container.image)
+                    if (container.name, reference.repository, reference.tag) == (
+                        container_name, repository, tag
+                    ):
+                        return container.image
+        except Exception as e:
+            logger.warning(
+                f"Cannot read the image history of {namespace}/{deployment_name}: {e}"
+            )
+        return None
     
     def save_successful_deployment_version(
         self,
@@ -1195,7 +1238,13 @@ class SelfHealingOrchestrator:
             container = find_container(deployment, deployment_name)
             current_reference = split_image_reference(container.image)
             current_version = current_reference.tag or "unknown"
-            target_image = with_tag(container.image, target_version)
+            target_image = self.find_deployed_image(
+                namespace,
+                deployment_name,
+                container.name,
+                current_reference.repository,
+                target_version
+            ) or with_tag(container.image, target_version)
             
             logger.info(
                 f"Rolling back {deployment_name} from {current_version} "

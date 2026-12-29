@@ -45,8 +45,14 @@ updates:
     cooldown:
       default-days: 14
 
+  # A provider major needs code changes; Validate infrastructure fails until they are made
   - package-ecosystem: terraform
-    directory: /terraform
+    directories:
+      - /terraform/bootstrap
+      - /terraform/environments/local
+      - /terraform/environments/aws-cluster
+      - /terraform/environments/aws-platform
+      - /terraform/modules/*
     schedule:
       interval: weekly
     cooldown:

@@ -9,13 +9,16 @@ ACTIONLINT_VERSION="1.7.12"
 ACTIONLINT_SHA256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
 ALLOY_VERSION="1.21.2"
 ALLOY_SHA256="1eadb46a0640127184250173acd9b4145e4d590680db37ffe66fa8afd07f04cf"
+KUBECONFORM_VERSION="0.8.0"
+KUBECONFORM_SHA256="9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
 
 usage() {
   cat <<USAGE
 Usage: $(basename "$0") [--help] [INSTALL_DIR]
 
 Install promtool ${PROMETHEUS_VERSION}, amtool ${ALERTMANAGER_VERSION},
-actionlint ${ACTIONLINT_VERSION} and alloy ${ALLOY_VERSION} (linux amd64) into INSTALL_DIR, verifying each
+actionlint ${ACTIONLINT_VERSION}, alloy ${ALLOY_VERSION} and kubeconform
+${KUBECONFORM_VERSION} (linux amd64) into INSTALL_DIR, verifying each
 download against a pinned SHA-256. Safe to run again.
 
 INSTALL_DIR defaults to ./.tools/bin. Install shellcheck separately: actionlint
@@ -89,6 +92,9 @@ install_tool actionlint \
   "$release/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
   "$ACTIONLINT_SHA256" "actionlint" 0
 install_alloy
+install_tool kubeconform \
+  "$release/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+  "$KUBECONFORM_SHA256" "kubeconform" 0
 
 if ! command -v shellcheck >/dev/null; then
   cat >&2 <<'WARNING'

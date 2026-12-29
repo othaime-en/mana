@@ -24,20 +24,23 @@ resource "helm_release" "prometheus" {
     file("${path.module}/values/prometheus-values.yaml")
   ]
   
-  set {
-    name  = "prometheus.prometheusSpec.retention"
-    value = "7d"
-  }
-  
-  set {
-    name  = "prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage"
-    value = "10Gi"
-  }
-  
-  set_sensitive {
-    name  = "grafana.adminPassword"
-    value = random_password.grafana_admin.result
-  }
+  set = [
+    {
+      name  = "prometheus.prometheusSpec.retention"
+      value = "7d"
+    },
+    {
+      name  = "prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage"
+      value = "10Gi"
+    },
+  ]
+
+  set_sensitive = [
+    {
+      name  = "grafana.adminPassword"
+      value = random_password.grafana_admin.result
+    },
+  ]
 }
 
 # Loki for log aggregation
@@ -50,20 +53,20 @@ resource "helm_release" "loki" {
   namespace  = "monitoring"
   version    = "2.9.11"
   
-  set {
-    name  = "loki.enabled"
-    value = "true"
-  }
-  
-  set {
-    name  = "promtail.enabled"
-    value = "false" # Promtail is end-of-life; Alloy ships the logs
-  }
-  
-  set {
-    name  = "grafana.enabled"
-    value = "false"  # Using Grafana from prometheus stack
-  }
+  set = [
+    {
+      name  = "loki.enabled"
+      value = "true"
+    },
+    {
+      name  = "promtail.enabled"
+      value = "false" # Promtail is end-of-life; Alloy ships the logs
+    },
+    {
+      name  = "grafana.enabled"
+      value = "false" # Using Grafana from prometheus stack
+    },
+  ]
 }
 
 # Alloy ships pod logs and cluster events to Loki. loki.source.kubernetes reads

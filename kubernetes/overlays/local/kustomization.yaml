@@ -3,6 +3,7 @@ kind: Kustomization
 # A single Kind or Minikube cluster running locally built images
 resources:
   - ../../security
+  - ../../gateway
   - ../../../orchestrator/k8s
   - ../../apps/production
   - ../../apps/staging

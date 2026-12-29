@@ -3,6 +3,7 @@ kind: Kustomization
 # scripts/deploy.sh pins both images by digest; the tags here are only the fallback
 resources:
   - ../../security
+  - ../../gateway
   - ../../../orchestrator/k8s
   - ../../apps/production
   - ../../apps/staging

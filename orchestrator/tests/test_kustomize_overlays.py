@@ -68,3 +68,18 @@ def test_a_missing_github_token_does_not_stop_the_orchestrator():
     (token,) = [item for item in container["env"] if item["name"] == "GITHUB_TOKEN"]
 
     assert token["valueFrom"]["secretKeyRef"]["optional"] is True
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+def test_routes_attach_to_a_gateway_that_admits_their_namespace(environment):
+    objects = render(environment)
+    gateway = objects[("Gateway", "envoy-gateway-system", "mana")]
+    (listener,) = gateway["spec"]["listeners"]
+    (expression,) = listener["allowedRoutes"]["namespaces"]["selector"]["matchExpressions"]
+    routes = {namespace: doc for (kind, namespace, _), doc in objects.items() if kind == "HTTPRoute"}
+
+    assert not [key for key in objects if key[0] == "Ingress"]
+    assert set(routes) == set(expression["values"]) == {"production", "staging"}
+    for route in routes.values():
+        assert route["spec"]["parentRefs"] == [{"name": "mana", "namespace": "envoy-gateway-system"}]
+    assert routes["staging"]["spec"]["hostnames"] == ["sample-app.staging.local"]

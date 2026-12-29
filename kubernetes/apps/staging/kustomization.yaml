@@ -29,9 +29,9 @@ patches:
         path: /spec/minReplicas
         value: 2
   - target:
-      kind: Ingress
-      name: sample-app-ingress
+      kind: HTTPRoute
+      name: sample-app
     patch: |-
       - op: replace
-        path: /spec/rules/0/host
+        path: /spec/hostnames/0
         value: sample-app.staging.local

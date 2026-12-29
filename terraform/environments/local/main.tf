@@ -39,3 +39,7 @@ module "monitoring" {
   prometheus_memory_request = "512Mi"
   prometheus_memory_limit   = "1Gi"
 }
+
+module "gateway" {
+  source = "../../modules/gateway"
+}

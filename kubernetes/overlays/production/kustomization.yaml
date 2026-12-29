@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# scripts/deploy.sh pins both images by digest; the tags here are only the fallback
+resources:
+  - ../../security
+  - ../../../orchestrator/k8s
+  - ../../apps/production
+  - ../../apps/staging
+images:
+  - name: sample-app
+    newName: ghcr.io/othaime-en/mana/sample-app
+    newTag: latest
+  - name: orchestrator
+    newName: ghcr.io/othaime-en/mana/orchestrator
+    newTag: latest

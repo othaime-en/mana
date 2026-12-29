@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# A single Kind or Minikube cluster running locally built images
+resources:
+  - ../../security
+  - ../../../orchestrator/k8s
+  - ../../apps/production
+  - ../../apps/staging

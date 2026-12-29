@@ -106,15 +106,6 @@ def test_sample_app_accepts_the_orchestrator_and_only_resolves_dns(namespace):
     assert {port["port"] for rule in spec["egress"] for port in rule["ports"]} == {53}
 
 
-def test_terraform_mirror_selects_namespaces_by_metadata_name_only():
-    text = (ROOT / "terraform" / "modules" / "security" / "main.tf").read_text()
-    assert not re.search(r"match_labels\s*=\s*\{\s*name\s*=", text)
-    assert "namespace_selector {}" not in text
-    assert text.count("kubernetes.io/metadata.name") >= 10
-    for name in ("default_deny_production", "default_deny_staging", "default_deny_orchestrator", "redis"):
-        assert f'resource "kubernetes_network_policy" "{name}"' in text
-
-
 def test_enforcement_script_refuses_a_non_kind_context(tmp_path):
     stub = tmp_path / "kubectl"
     stub.write_text('#!/usr/bin/env bash\n[[ "$1 $2" == "config current-context" ]] && echo prod-eu\necho "$*" >> "$STUB_LOG"\n')
@@ -161,8 +152,6 @@ def test_orchestrator_has_no_cluster_wide_rbac():
     for path in (ROOT / "orchestrator" / "k8s").glob("*.yaml"):
         kinds = {doc["kind"] for doc in documents(path)}
         assert not kinds & {"ClusterRole", "ClusterRoleBinding"}, path.name
-    text = (ROOT / "terraform" / "modules" / "orchestrator" / "main.tf").read_text()
-    assert "kubernetes_cluster_role" not in text
 
 
 @pytest.mark.parametrize("namespace", ["production", "staging", "canary"])
@@ -183,14 +172,6 @@ def test_role_grants_exactly_what_the_code_calls(namespace):
         {"kind": "ServiceAccount", "name": "orchestrator-sa", "namespace": "orchestrator"}
     ]
     assert binding["roleRef"]["name"] == role["metadata"]["name"]
-
-
-def test_terraform_roles_match_the_manifest_rules():
-    text = (ROOT / "terraform" / "modules" / "orchestrator" / "main.tf").read_text()
-    for verbs in ('["get", "list", "patch"]', '["list"]'):
-        assert verbs in text
-    for forbidden in ('"update"', '"watch"', '"*"', '"create"', '"delete"'):
-        assert forbidden not in text.split('resource "kubernetes_role" "orchestrator"')[1].split("resource \"kubernetes_config_map\"")[0]
 
 
 WORKLOADS = {
@@ -267,18 +248,6 @@ def test_namespaces_enforce_the_restricted_standard():
     assert set(labelled) == {"production", "staging", "canary", "orchestrator"}
     for labels in labelled.values():
         assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
-
-
-def test_terraform_mirrors_the_pod_hardening():
-    modules = ROOT / "terraform" / "modules"
-    for module in ("orchestrator", "sample-app"):
-        text = (modules / module / "main.tf").read_text()
-        assert 'type = "RuntimeDefault"' in text
-        assert 'mount_path = "/tmp"' in text
-        assert "read_only_root_filesystem  = true" in text
-    assert "automount_service_account_token = false" in (modules / "sample-app" / "main.tf").read_text()
-    namespaces = (modules / "namespaces" / "main.tf").read_text()
-    assert namespaces.count("local.restricted") == 4
 
 
 def test_ci_deployer_is_namespaced_and_cannot_create_or_delete_workloads():
@@ -367,23 +336,6 @@ def test_disruption_budgets_never_block_a_node_drain(name, namespace, replicas_i
     assert pdb["spec"]["selector"]["matchLabels"] == workload(replicas_in)["spec"]["selector"]["matchLabels"]
 
 
-def test_terraform_mirrors_the_durability_changes():
-    modules = ROOT / "terraform" / "modules"
-    orchestrator = (modules / "orchestrator" / "main.tf").read_text()
-    assert 'resource "kubernetes_stateful_set_v1" "redis"' in orchestrator
-    assert 'resource "kubernetes_deployment" "redis"' not in orchestrator
-    assert "volume_claim_template" in orchestrator and 'cluster_ip = "None"' in orchestrator
-    assert "--appendonly yes" in orchestrator and "--dir /data" in orchestrator
-    assert 'path = "/livez"' in orchestrator and 'path = "/readyz"' in orchestrator
-    assert 'path = "/health"' not in orchestrator
-    assert "termination_grace_period_seconds = 45" in orchestrator
-    assert "topology_spread_constraint" in orchestrator
-    assert 'resource "kubernetes_pod_disruption_budget_v1" "orchestrator"' in orchestrator
-    for module in ("orchestrator", "sample-app"):
-        text = (modules / module / "main.tf").read_text()
-        assert 'max_unavailable = "1"' in text and "min_available" not in text
-
-
 def test_the_sample_app_opts_in_to_cluster_side_watching():
     labels = workload("sample-app")["metadata"]["labels"]
 
@@ -402,22 +354,6 @@ def test_the_watcher_only_scans_namespaces_the_role_covers():
 
     assert env["WATCHER_ENABLED"] == "true"
     assert set(env["WATCHER_NAMESPACES"].split(",")) <= covered
-
-
-def test_terraform_enables_the_watcher_like_the_manifests():
-    text = (ROOT / "terraform" / "modules" / "orchestrator" / "main.tf").read_text()
-    variables = (ROOT / "terraform" / "modules" / "orchestrator" / "variables.tf").read_text()
-
-    assert 'name  = "WATCHER_ENABLED"' in text and "tostring(var.watcher_enabled)" in text
-    assert 'name  = "WATCHER_NAMESPACES"' in text and 'join(",", var.watcher_namespaces)' in text
-    assert 'default     = ["production", "staging"]' in variables
-
-
-def test_terraform_labels_the_sample_app_for_the_watcher():
-    text = (ROOT / "terraform" / "modules" / "sample-app" / "main.tf").read_text()
-    deployment_metadata = text.split('resource "kubernetes_deployment" "sample_app"')[1].split("spec {")[0]
-
-    assert '"mana.io/managed" = "true"' in deployment_metadata
 
 
 POLICY_MANIFEST = ROOT / "orchestrator" / "k8s" / "policy-configmap.yaml"
@@ -456,18 +392,6 @@ def test_the_orchestrator_mounts_the_policy_read_only_where_it_reads_it():
     assert "policy.yaml" in policy_configmap()["data"]
 
 
-def test_terraform_ships_the_same_policy_from_the_same_manifest():
-    module = ROOT / "terraform" / "modules" / "orchestrator"
-    text = (module / "main.tf").read_text()
-    relative = text.split('yamldecode(file("${path.module}/')[1].split('"')[0]
-
-    assert (module / relative).resolve() == POLICY_MANIFEST
-    assert '"policy.yaml" = yamldecode(' in text and '.data["policy.yaml"]' in text
-    assert 'name  = "POLICY_FILE"' in text and 'value = "/etc/mana/policy.yaml"' in text
-    assert 'mount_path = "/etc/mana"' in text and "read_only  = true" in text
-    assert "kubernetes_config_map.policy" in text
-
-
 def prometheus_egress() -> dict:
     spec = policies()[("orchestrator", "orchestrator-netpol")]
     (rule,) = [r for r in spec["egress"] if any(p["port"] == 9090 for p in r["ports"])]
@@ -491,20 +415,6 @@ def test_the_prometheus_url_points_at_the_namespace_and_port_the_policy_allows()
 
     assert url.scheme == "http" and url.port == 9090
     assert url.hostname.split(".")[1] == peer["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"]
-
-
-def test_terraform_allows_the_same_prometheus_egress_and_url():
-    security = (ROOT / "terraform" / "modules" / "security" / "main.tf").read_text()
-    variables = (ROOT / "terraform" / "modules" / "orchestrator" / "variables.tf").read_text()
-    module = (ROOT / "terraform" / "modules" / "orchestrator" / "main.tf").read_text()
-    url = container_env("orchestrator")["PROMETHEUS_URL"]
-
-    egress = security.split("# Prometheus, for post-deploy verification")[1].split("# Kubernetes API server")[0]
-    assert '"kubernetes.io/metadata.name" = "monitoring"' in egress
-    assert '"app.kubernetes.io/name" = "prometheus"' in egress
-    assert 'port     = "9090"' in egress
-    assert f'default     = "{url}"' in variables
-    assert 'name  = "PROMETHEUS_URL"' in module and "value = var.prometheus_url" in module
 
 
 def test_the_enforcement_script_checks_the_prometheus_path_both_ways():

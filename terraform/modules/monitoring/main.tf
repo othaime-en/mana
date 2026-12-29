@@ -17,8 +17,9 @@ resource "helm_release" "prometheus" {
   name       = "prometheus"
   repository = "https://prometheus-community.github.io/helm-charts"
   chart      = "kube-prometheus-stack"
-  namespace  = "monitoring"
-  version    = "54.0.0"
+  namespace        = "monitoring"
+  create_namespace = true
+  version          = "54.0.0"
   
   values = [
     file("${path.module}/values/prometheus-values.yaml")
@@ -52,6 +53,7 @@ resource "helm_release" "loki" {
   chart      = "loki-stack"
   namespace  = "monitoring"
   version    = "2.9.11"
+  depends_on = [helm_release.prometheus]
   
   set = [
     {
@@ -205,7 +207,8 @@ resource "kubernetes_manifest" "mana_rules" {
 }
 
 resource "kubernetes_config_map" "grafana_dashboards" {
-  for_each = var.enabled ? local.dashboard_files : toset([])
+  for_each   = var.enabled ? local.dashboard_files : toset([])
+  depends_on = [helm_release.prometheus]
 
   metadata {
     name      = "mana-dashboard-${trimsuffix(each.value, ".json")}"

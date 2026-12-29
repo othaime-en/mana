@@ -221,3 +221,20 @@ def test_a_refused_version_reports_no_result_that_could_start_retries():
 
     assert "steps.start.outputs.denied != 'true'" in steps["status"][1]["if"]
     assert "steps.start.outputs.denied != 'true'" in steps["Notify deployment result"][1]["if"]
+
+
+def test_pushed_images_are_signed_by_digest_with_an_sbom():
+    text = workflow_text("build-and-test.yml")
+
+    assert text.count("cosign sign --yes") == 2
+    assert text.count("cosign attest --yes --type spdxjson") == 2
+    assert "id-token: write" in text and "id-token: write" in workflow_text("main-pipeline.yml")
+
+
+def test_a_deploy_verifies_the_signer_before_it_touches_the_cluster():
+    text = workflow_text("deploy-environment.yml")
+
+    assert text.index("cosign verify --certificate-identity") < text.index("kubectl set image")
+    assert "build-and-test.yml@${GITHUB_REF}" in text
+    assert "certificate-identity-regexp" not in text
+    assert "${{ inputs.version }}@${{ inputs.image-digest }}" in text

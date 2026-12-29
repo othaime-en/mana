@@ -20,11 +20,10 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
 
 env:
   ORCHESTRATOR_URL: ${{ secrets.ORCHESTRATOR_URL }}
-  ENABLE_STAGING_DEPLOY: false
-  ENABLE_PRODUCTION_DEPLOY: false
 
 jobs:
   # Build, test, and publish Docker images
@@ -50,6 +49,7 @@ jobs:
     with:
       environment: staging
       version: ${{ needs.build-test-publish.outputs.version }}
+      image-digest: ${{ needs.build-test-publish.outputs.app_digest }}
       namespace: staging
 
   # Deploy to production (conditional)
@@ -61,6 +61,7 @@ jobs:
     with:
       environment: production
       version: ${{ needs.build-test-publish.outputs.version }}
+      image-digest: ${{ needs.build-test-publish.outputs.app_digest }}
       namespace: production
       smoke-tests: true
       health-check-timeout: 60

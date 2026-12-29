@@ -109,3 +109,16 @@ module "monitoring" {
 module "gateway" {
   source = "../../modules/gateway"
 }
+
+variable "runner_github_url" {
+  description = "Repository URL to register in-cluster deploy runners with; null installs none"
+  type        = string
+  default     = null
+}
+
+module "runners" {
+  count  = var.runner_github_url == null ? 0 : 1
+  source = "../../modules/runners"
+
+  github_config_url = var.runner_github_url
+}

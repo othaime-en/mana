@@ -423,3 +423,15 @@ def test_the_enforcement_script_checks_the_prometheus_path_both_ways():
     assert "check allow orchestrator orchestrator monitoring prometheus 9090" in text
     assert "check deny orchestrator intruder monitoring prometheus 9090" in text
     assert "app.kubernetes.io/name=prometheus" in text
+
+
+def test_in_cluster_runners_get_the_deployer_role_and_nothing_else():
+    runner = {"kind": "ServiceAccount", "name": "mana-deployer", "namespace": "ci-runners"}
+    bindings = [doc for doc in documents(SECURITY_DIR / "ci-deployer-rbac.yaml") if doc["kind"] == "RoleBinding"]
+
+    assert {doc["metadata"]["namespace"] for doc in bindings} == {"production", "staging"}
+    for binding in bindings:
+        assert runner in binding["subjects"]
+        assert binding["roleRef"] == {
+            "kind": "Role", "name": "mana-ci-deployer", "apiGroup": "rbac.authorization.k8s.io"
+        }

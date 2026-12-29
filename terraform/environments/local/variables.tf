@@ -15,3 +15,9 @@ variable "enable_monitoring" {
   type        = bool
   default     = true
 }
+
+variable "runner_github_url" {
+  description = "Repository URL to register in-cluster deploy runners with; null installs none"
+  type        = string
+  default     = null
+}

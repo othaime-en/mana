@@ -43,3 +43,10 @@ module "monitoring" {
 module "gateway" {
   source = "../../modules/gateway"
 }
+
+module "runners" {
+  count  = var.runner_github_url == null ? 0 : 1
+  source = "../../modules/runners"
+
+  github_config_url = var.runner_github_url
+}

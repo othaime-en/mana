@@ -1,4 +1,5 @@
-# Identity for the deploy workflow, replacing an admin kubeconfig in KUBE_CONFIG.
+# Identities for the deploy workflow: the ci-deployer ServiceAccount for a KUBE_CONFIG
+# secret, and mana-deployer for in-cluster runners, which need no stored credential.
 # It can set the image of Deployments and read what `kubectl rollout status`, the
 # health check and the smoke tests read, in production and staging only.
 # Create the namespaces first (kubernetes/security/namespaces.yaml). Then issue a
@@ -49,6 +50,10 @@ subjects:
   - kind: ServiceAccount
     name: ci-deployer
     namespace: ci-deployer
+  # The in-cluster deploy runners (terraform/modules/runners)
+  - kind: ServiceAccount
+    name: mana-deployer
+    namespace: ci-runners
 roleRef:
   kind: Role
   name: mana-ci-deployer
@@ -85,6 +90,10 @@ subjects:
   - kind: ServiceAccount
     name: ci-deployer
     namespace: ci-deployer
+  # The in-cluster deploy runners (terraform/modules/runners)
+  - kind: ServiceAccount
+    name: mana-deployer
+    namespace: ci-runners
 roleRef:
   kind: Role
   name: mana-ci-deployer

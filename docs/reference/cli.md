@@ -3,7 +3,6 @@
 MANA does not ship a standalone command-line client. Day-to-day operations use four tools that the repository already provides or assumes: **`make`** (shortcuts), **`scripts/deploy.sh`** (end-to-end deployment), **`docker compose`** (local stack) and **`curl`/`kubectl`** (talking to the running system). This page documents each.
 
 !!! warning "Some Makefile targets point at scripts that do not exist yet"
-The Makefile references seven helper scripts, but only `scripts/deploy.sh` is present in the repository. Targets that need a missing script fail with `No such file or directory`. They are marked **missing script** below. Either add the script or run the equivalent manual steps shown.
 
 Run `make` or `make help` at any time to list targets with descriptions.
 
@@ -18,68 +17,17 @@ Variables can be overridden per invocation, for example `make deploy-app NAMESPA
 | `APP_VERSION`     | `<git short sha>-<unix timestamp>` |
 | `DOCKER_REGISTRY` | `localhost:5000` (unused)          |
 
-### Setup
-
-| Target               | What it does                                                      | Status                    |
-| -------------------- | ----------------------------------------------------------------- | ------------------------- |
-| `make setup`         | `setup-tools` + `setup-cluster` + `setup-deps`                    | partly **missing script** |
-| `make setup-tools`   | Runs `scripts/install-tools.sh`                                   | **missing script**        |
-| `make setup-cluster` | Runs `scripts/setup-k8s-cluster.sh`                               | **missing script**        |
-| `make setup-deps`    | `pip install -r` for `sample-app` and `orchestrator` requirements | works                     |
-
-Manual equivalent of `setup-cluster`:
-
-```bash
-kind create cluster --name self-healing-cicd      # or: minikube start
-kubectl create namespace production        # namespaces are also created by Terraform
-kubectl create namespace orchestrator
-```
-
-### Build
-
-| Target                    | What it does                                                                    |
-| ------------------------- | ------------------------------------------------------------------------------- |
-| `make build`              | `build-app` + `build-orchestrator`                                              |
-| `make build-app`          | `docker build -t sample-app:$(APP_VERSION)` and tag `latest`                    |
-| `make build-orchestrator` | `docker build -t orchestrator:latest`                                           |
-| `make load-images`        | Loads both images into Minikube (if running) or Kind (`--name $(CLUSTER_NAME)`) |
-
-### Test and quality
-
-| Target                   | What it does                                                | Status                   |
-| ------------------------ | ----------------------------------------------------------- | ------------------------ |
-| `make test`              | `test-app` + `test-orchestrator`                            | works                    |
-| `make test-app`          | `pytest tests/ -v --cov=src` in `sample-app/`               | works                    |
-| `make test-orchestrator` | Same, in `orchestrator/`                                    | works                    |
-| `make test-integration`  | Runs `scripts/run-integration-tests.sh`                     | **missing script**       |
-| `make lint`              | `flake8`, `pylint` and `black --check` on both `src/` trees | works if tools installed |
-| `make format`            | `black` and `isort` on both `src/` trees                    | works if tools installed |
-
-### Deploy
-
-| Target                                           | What it does                                                                                                               |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `make deploy`                                    | `deploy-infra` then `deploy-app`                                                                                           |
-| `make deploy-infra`                              | `terraform init && terraform apply -auto-approve` in `terraform/`                                                          |
-| `make deploy-app`                                | `./scripts/deploy.sh --namespace $(NAMESPACE) --version $(APP_VERSION)`                                                    |
-| `make deploy-staging` / `make deploy-production` | `deploy-app` with the namespace preset                                                                                     |
-| `make rollback`                                  | `kubectl rollout undo deployment/sample-app -n $(NAMESPACE)` (a manual Kubernetes rollback that bypasses the orchestrator) |
-| `make monitoring`                                | `terraform apply -auto-approve -var="enable_monitoring=true"`                                                              |
-
-!!! note
-`scripts/deploy.sh` also runs Terraform unless you pass `--skip-infra`, so `make deploy` applies Terraform twice. Use `make deploy-app` alone (it still runs Terraform once) or call the script with `--skip-infra`.
-
-### Access and logs
-
-| Target                           | What it does                                                                 |
-| -------------------------------- | ---------------------------------------------------------------------------- |
-| `make port-forward-app`          | `localhost:8080` to sample app service                                       |
-| `make port-forward-orchestrator` | `localhost:8000` to orchestrator                                             |
-| `make port-forward-grafana`      | `localhost:3000` to Grafana (prints the default credentials)                 |
-| `make port-forward-prometheus`   | `localhost:9090` to Prometheus                                               |
-| `make logs-app`                  | Follow sample app logs (last 100 lines)                                      |
-| `make logs-orchestrator`         | Follow orchestrator logs                                                     |
-| `make logs-all`                  | `stern -n $(NAMESPACE) .` (requires [stern](https://github.com/stern/stern)) |
+| Target | Does |
+| ------ | ---- |
+| `make setup` | Creates the Kind cluster and installs Python dependencies |
+| `make build`, `make load-images` | Builds the images and loads them into Kind |
+| `make test`, `make lint`, `make format` | Tests and linters |
+| `make deploy ENV=local` | `scripts/deploy.sh --env $(ENV)` |
+| `make deploy-app ENV=local` | The same without Terraform |
+| `make manifests ENV=local` | Renders an environment's manifests |
+| `make port-forward-*`, `make logs-*` | Access and logs |
+| `make dev-start`, `dev-stop`, `dev-logs` | The Docker Compose stack |
+| `make docs` | `mkdocs build --strict` |
 
 ### Status and utilities
 
@@ -94,87 +42,18 @@ kubectl create namespace orchestrator
 
 ### Cleanup
 
-| Target           | What it does                                                                               |
-| ---------------- | ------------------------------------------------------------------------------------------ |
-| `make clean`     | Deletes the `production`, `staging`, `canary`, `orchestrator` and `monitoring` namespaces  |
-| `make clean-all` | `clean`, then deletes the Minikube/Kind cluster and runs `terraform destroy -auto-approve` |
-| `make reset`     | `clean-all setup build deploy`                                                             |
-
-!!! danger
-`clean`, `clean-all` and `reset` delete namespaces and run `terraform destroy -auto-approve` with no confirmation. Never run them against a cluster you care about.
-
-### Local stack and extras
-
-| Target                                     | What it does                                                    | Status                                                                                       |
-| ------------------------------------------ | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `make dev-start` / `dev-stop` / `dev-logs` | `docker-compose up -d` / `down` / `logs -f`                     | works (see [Development Setup](../contributing/development-setup.md#4-docker-compose-stack)) |
-| `make dev-test`                            | `docker-compose exec orchestrator pytest tests/ -v`             | the image copies only `src/`, so there are no tests to run inside it                         |
-| `make docs`                                | Runs `scripts/generate-docs.sh`                                 | **missing script**                                                                           |
-| `make diagram`                             | Runs `scripts/generate-diagram.py`                              | **missing script**                                                                           |
-| `make benchmark`                           | Runs `scripts/benchmark.sh`                                     | **missing script**                                                                           |
-| `make load-test`                           | Runs `scripts/load-test.sh`                                     | **missing script**                                                                           |
-| `make stress-test`                         | Runs a one-off busybox pod that calls `/api/stress?duration=30` | works                                                                                        |
-
-To build and preview this documentation site instead, use MkDocs directly:
-
-```bash
-pip install mkdocs mkdocs-shadcn pymdown-extensions
-mkdocs serve        # http://127.0.0.1:8000
-mkdocs build --strict
-```
+`make clean` deletes the Kind cluster and the local Terraform state.
 
 ## `scripts/deploy.sh`
 
-Orchestrates a full deployment: prerequisite check, Terraform, image build and load, Redis, orchestrator, sample app, verification, monitoring and smoke tests.
+`scripts/deploy.sh --help` lists the options. It applies Terraform for the environment, then its Kustomize overlay, then creates missing secrets and waits for the rollouts. It refuses a `kubectl` context that does not match `--env`, keeps live versions unless an image is named, and needs named images for a first `dev` or `production` deploy.
 
-```text
-./scripts/deploy.sh [--namespace NAME] [--version TAG] [--skip-infra] [--skip-monitoring]
-```
+## Other scripts
 
-| Option              | Default                        | Description                                |
-| ------------------- | ------------------------------ | ------------------------------------------ |
-| `--namespace NAME`  | `production` (or `$NAMESPACE`) | Namespace for the sample app               |
-| `--version TAG`     | `1.0.0` (or `$APP_VERSION`)    | Image tag to build and deploy              |
-| `--skip-infra`      | off                            | Skip `terraform init/plan/apply`           |
-| `--skip-monitoring` | off                            | Skip the monitoring stack and Grafana wait |
-
-Environment: `NAMESPACE`, `APP_VERSION`, `DEPLOY_TIMEOUT` (seconds per `kubectl wait`, default `600`).
-
-Steps, in order:
-
-1. Verify `kubectl`, `docker`, `helm` and `terraform` are installed and the cluster is reachable.
-2. `terraform init`, `plan -out=tfplan`, `apply` (unless `--skip-infra`).
-3. Build `sample-app:<version>` and `orchestrator:latest`; load them into Minikube or Kind if detected.
-4. Install a Bitnami Redis with Helm into the `orchestrator` namespace.
-5. `kubectl apply -f orchestrator/k8s/` and wait for the orchestrator Deployment.
-6. Temporarily rewrite the image tag in `sample-app/k8s/deployment.yaml`, apply it, wait, and restore the file.
-7. Verify pods, service and `/health` from inside a pod.
-8. `terraform apply -var="enable_monitoring=true"` and wait for Grafana (unless `--skip-monitoring`).
-9. Port-forward and smoke-test `/health`, `/` and `/api/data`; print access information.
-
-Exit code is `0` on success and `1` on any error (`set -e` plus explicit checks).
-
-!!! note "Things to know" - `orchestrator/k8s/deployment.yaml` expects a Secret named `github-token` and a `GITHUB_REPO` you have edited; create the Secret before running the script or the orchestrator pod will not start. - Step 4 installs Redis through Helm (service `redis-master`), while `orchestrator/k8s/redis.yaml` also deploys `redis-service`, which is the host the orchestrator is configured to use. - Terraform and the manifests in step 5/6 can both manage the same Deployments. Pick one source of truth to avoid drift.
-
-## `terraform/validate-terraform.sh`
-
-Checks tool availability (Terraform, kubectl, optional cluster access) and validates the Terraform root module and sub-modules, printing a pass/fail/warning summary.
-
-```bash
-cd terraform && ./validate-terraform.sh
-```
-
-Typical manual Terraform workflow:
-
-```bash
-cd terraform
-terraform init
-terraform fmt -check -recursive
-terraform validate
-terraform plan -var="environment=local" -var="enable_staging=false"
-terraform apply
-terraform destroy
-```
+| Script | Does |
+| ------ | ---- |
+| `scripts/terraform.sh <env> <cluster\|platform> <action>` | Terraform for AWS with the matching state key and variables |
+| `scripts/validate-manifests.sh [--server]` | Renders and checks every environment |
 
 ## Docker Compose
 
@@ -249,7 +128,7 @@ curl -s http://localhost:9090/api/v1/query --data-urlencode 'query=sum(rate(depl
 
 | Tool                                         | Success | Failure                                       |
 | -------------------------------------------- | ------- | --------------------------------------------- |
-| `scripts/deploy.sh`, `validate-terraform.sh` | `0`     | `1` (and a colour-coded `[ERROR]`/`[✗]` line) |
+| `scripts/deploy.sh`, `terraform.sh` | `0`     | non-zero with an `Error:` line (`2` for bad usage of `terraform.sh`) |
 | `make`                                       | `0`     | `2` (Make's code for a failed recipe)         |
 | `curl --fail`                                | `0`     | `22` for HTTP 4xx/5xx                         |
 

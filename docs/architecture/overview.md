@@ -112,7 +112,7 @@ The orchestrator can modify Deployments, so its permissions and exposure matter.
 | State                  | Redis 8 (`redis:8-alpine`)                                                             |
 | Containers             | Docker, non-root images based on `python:3.12-slim`                                    |
 | Orchestration          | Kubernetes 1.23+                                                                       |
-| Infrastructure as code | Terraform 1.5+, `hashicorp/kubernetes` ~> 2.23, `hashicorp/helm` ~> 2.11               |
+| Infrastructure as code | Terraform 1.10+ (platform and AWS), Kustomize (workloads), Envoy Gateway, EKS reference |
 | Monitoring             | kube-prometheus-stack (chart 54.0.0), Loki stack (chart 2.9.11), Grafana, Alertmanager |
 | CI/CD                  | GitHub Actions, GHCR, Kind for pipeline smoke tests, Snyk, Trivy, Bandit               |
 | Testing                | pytest, pytest-cov, pytest-asyncio                                                     |

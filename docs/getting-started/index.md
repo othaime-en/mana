@@ -44,38 +44,12 @@ The full walkthrough, including a demo of the retry and rollback decisions, is i
 ```bash
 git clone https://github.com/othaime-en/mana.git && cd mana
 kind create cluster --name mana-demo
-
-docker build -t orchestrator:latest orchestrator/
-docker build -t sample-app:1.0.0 sample-app/
-kind load docker-image orchestrator:latest sample-app:1.0.0 --name mana-demo
-
-kubectl create namespace production
-kubectl create namespace orchestrator
-kubectl create secret generic github-token --from-literal=token=placeholder -n orchestrator
-kubectl apply -f orchestrator/k8s/ -n orchestrator
-kubectl apply -f sample-app/k8s/ -n production
+scripts/deploy.sh --env local
 ```
 
-### Option 2: Existing cluster with manual manifests
+### Option 2: An AWS environment
 
-See [Installation](installation.md) for image registry, secrets and RBAC details.
-
-### Option 3: Terraform
-
-`terraform/` provisions namespaces, the sample app, the orchestrator with Redis, security policies and the monitoring stack in one apply:
-
-```bash
-cd terraform
-terraform init
-terraform apply -var="environment=local" -var="enable_staging=false"
-```
-
-!!! note
-The Terraform orchestrator module does not set `GITHUB_TOKEN` or `GITHUB_REPO`, so retries cannot trigger workflow re-runs until you add them to the Deployment.
-
-### Option 4: One command
-
-`./scripts/deploy.sh` runs Terraform, builds and loads images, installs Redis and the orchestrator, deploys the sample app, installs monitoring and runs smoke tests. See the [CLI Reference](../reference/cli.md#scriptsdeploysh) before using it, because it has several assumptions.
+See [Environments and Delivery](environments.md#aws).
 
 ## Verify the Installation
 

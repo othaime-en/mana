@@ -27,45 +27,16 @@ Sample application defaults (code): `APP_VERSION=1.0.0`, `ENVIRONMENT=developmen
 
 ## Terraform Variables
 
-### Root module (`terraform/variables.tf`)
+Terraform owns infrastructure and platform charts; workloads are Kustomize manifests. See [Environments and Delivery](../getting-started/environments.md).
 
-| Variable            | Type   | Default      | Validation                                     | Description                                                                                           |
-| ------------------- | ------ | ------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `environment`       | string | `production` | one of `local`, `dev`, `staging`, `production` | Environment label applied to namespaces; `production` forces the sample app's `failure_rate` to `0.0` |
-| `app_version`       | string | `1.0.0`      | none                                           | Image tag for the sample app                                                                          |
-| `replicas`          | number | `3`          | 1 to 20                                        | Production sample-app replicas                                                                        |
-| `staging_replicas`  | number | `2`          | none                                           | Staging sample-app replicas                                                                           |
-| `enable_monitoring` | bool   | `true`       | none                                           | Install the monitoring stack                                                                          |
-| `enable_staging`    | bool   | `true`       | none                                           | Deploy a second copy of the app to `staging`                                                          |
-| `image_registry`    | string | `""`         | none                                           | Registry prefix (for example `ghcr.io/org`). Empty uses local images                                  |
-| `failure_rate`      | number | `0.0`        | 0.0 to 1.0                                     | Failure simulation rate for non-production apps                                                       |
+| Root (`terraform/...`)        | Variables                                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| `bootstrap`                   | `region`, `bucket_name`                                                                             |
+| `environments/local`          | `kubeconfig_path`, `kube_context`, `enable_monitoring`, `runner_github_url`                         |
+| `environments/aws-cluster`    | `environment`, `region`, `api_allowed_cidrs`, `az_count`, `single_nat_gateway`, `node_instance_types`, `node_count` |
+| `environments/aws-platform`   | `environment`, `region`, `runner_github_url`                                                        |
 
-Root `required_version` is `>= 1.5.0`; providers are `hashicorp/kubernetes ~> 2.23`, `hashicorp/helm ~> 2.11` and `hashicorp/random ~> 3.6`. The Kubernetes and Helm providers read `~/.kube/config`.
-
-### Orchestrator module (`terraform/modules/orchestrator/variables.tf`)
-
-| Variable               | Default                                    | Description                                                                                                                     |
-| ---------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `namespace`            | `orchestrator`                             | Target namespace                                                                                                                |
-| `orchestrator_version` | `latest`                                   | Image tag                                                                                                                       |
-| `replicas`             | `2`                                        | Orchestrator replicas                                                                                                           |
-| `image_registry`       | `""`                                       | Registry prefix                                                                                                                 |
-| `redis_enabled`        | `true`                                     | Deploy Redis (as `redis-service`)                                                                                               |
-| `managed_namespaces`   | `["production", "staging", "canary"]`      | Namespaces that get a Role and RoleBinding for the orchestrator                                                                 |
-| `max_retries`          | `3`                                        | Written to env `MAX_RETRIES`                                                                                                    |
-| `resources`            | 200m / 256Mi requests; 500m / 512Mi limits | Container resources                                                                                                             |
-
-### Sample-app module (`terraform/modules/sample-app/variables.tf`)
-
-`namespace` (`production`), `app_version` (`1.0.0`), `replicas` (`3`, 1 to 20), `image_registry` (`""`), `image_pull_policy` (`IfNotPresent`), `resources` (100m / 128Mi requests; 200m / 256Mi limits), `enable_hpa`, `failure_rate` and `ingress_host`. See the file for the full list.
-
-### Outputs
-
-`sample_app_service_url`, `orchestrator_url`, `grafana_url` and `prometheus_url` (the last two are `null` when monitoring is disabled).
-
-### Backend
-
-Local state in `terraform.tfstate` by default. `terraform/backend.tf` contains a commented S3 + DynamoDB block for shared state.
+State is local for `local` and in the S3 bucket, with a native lock file, for AWS. It contains the generated Grafana password.
 
 ## Ports and Endpoints
 

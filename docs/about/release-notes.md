@@ -7,6 +7,13 @@ MANA has not yet published tagged releases. The orchestrator API reports version
 
 ## Unreleased
 
+### Platform and delivery (Phase F)
+
+- **One deployment path.** Kustomize overlays (`local`, `dev`, `production`) own the workloads; Terraform owns the platform and a new EKS reference environment with S3 state.
+- **Breaking:** the Terraform root moved to `terraform/environments/`, the workload modules were removed, and Ingress became a Gateway API `HTTPRoute`. See [the upgrade notes](../getting-started/environments.md#upgrading-an-existing-installation).
+- Images are signed, carry an SBOM, and are verified and deployed by digest. Optional in-cluster deploy runners. New infrastructure CI.
+- Fixed: rollback works for digest-pinned images; Terraform validates again with Helm provider 3; a first apply no longer needs the Prometheus CRDs.
+
 ### Added
 
 - **Post-deploy verification (FEAT-06).** With `PROMETHEUS_URL` set and `verification.enabled` in the policy, a `success` event no longer settles a deployment: it is held as `verifying` while a durable job checks PromQL expressions (a `max` or `min` each) after a warmup, and a check that breaches `consecutive_breaches` times in a row fails it as a `verification_failure` (rolled back by default). Only a deployment that passes becomes the rollback target. No data and query errors are counted and, by default, ignored (`on_missing`). New metrics `mana_verifications_total`, `mana_verification_checks_total`, `mana_verification_duration_seconds`, an audit event `verification_result`, the alert `VerificationQueryFailing` and three dashboard panels. The orchestrator gains an egress rule to Prometheus. See [Recovery Policy](../configuration/recovery-policy.md#post-deploy-verification).
@@ -90,7 +97,9 @@ These are confirmed by the current code and are tracked in [Data Flow: Known Beh
 - `/health`, `/livez`, `/readyz`, `/metrics` and the OpenAPI routes are unauthenticated by design. If a replica dies in the milliseconds between saving a deployment state and queueing its job, that job is lost; the state stays until its 24 h TTL.
 - Redis is a single instance with no failover (about 1 s of writes at risk on a crash). The Redis, probe, PDB and Terraform changes have not been run on a cluster, and the Terraform changes were not validated.
 - The NetworkPolicies, Pod Security admission, the read-only root filesystem under gunicorn, the Trivy gate, the Terraform changes and the first runs of the new workflows have not been exercised on a cluster or on GitHub.
-- Several Makefile targets reference scripts that are not in the repository.
+- Nothing from Phase F has been applied to AWS; Envoy Gateway, the runner controller, image signing and the deploy-time verification have not run for real.
+- Signatures are verified by the deploy workflow, not by an admission policy in the cluster.
+- The S3 bootstrap state is local.
 - The recovery policy, the diagnosis, the rollout watcher, the verification flow, the policy reload, the deny-list enforcement in the deploy workflow and `make demo` have been exercised against fakes, a real Redis, a local HTTP server standing in for Prometheus and stubbed commands, not on a cluster or on GitHub; the p95 recovery under 60 s is not yet measured, and the Prometheus egress rule, the policy ConfigMap mount and the example queries have not met a real Prometheus. Verification thresholds are absolute (no comparison with the previous version), and the verification checks need the application to have traffic. A replica dying between saving a rollout's state and queueing its job still loses that job.
 
 ## Milestone 6: CI/CD pipeline and hardening (February 2026)

@@ -80,7 +80,7 @@ These three values are validated and stored in the config object, but the contai
 !!! note "Label and container-name contract with the orchestrator"
 The orchestrator finds pods with the label selector `app=<deployment name>` and rolls back by editing the container whose **name equals the deployment name**. Keep `app: sample-app` on the pods and name the container `sample-app` (as the manifests do) or rollbacks and health checks will not find their targets. Pods also need the `version` label for the ReplicaSet-based previous-version fallback.
 
-With Terraform, `failure_rate` is a root variable that is forced to `0.0` when `environment = "production"`; the staging copy of the app uses the value you provide. See the [Configuration Reference](../reference/configuration.md#terraform-variables).
+Set `FAILURE_RATE` for one environment with a patch in its overlay (`kubernetes/apps/` or `kubernetes/overlays/`).
 
 ## Failure Recipes
 

@@ -202,12 +202,11 @@ kubectl -n production scale deployment sample-app --replicas=3
 === "Terraform (Kubernetes)"
 
     ```bash
-    cd terraform
-    terraform apply -var="enable_monitoring=true"
+    scripts/deploy.sh --env local
     kubectl get pods -n monitoring
     ```
 
-    Installs `kube-prometheus-stack` (Prometheus, Grafana, Alertmanager, kube-state-metrics, node exporter) and `loki-stack`, with 7-day, 10 GB Prometheus retention.
+    Installs `kube-prometheus-stack` (Prometheus, Grafana, Alertmanager, kube-state-metrics, node exporter) and `loki-stack`, with 7-day Prometheus retention.
 
 === "Docker Compose (local)"
 

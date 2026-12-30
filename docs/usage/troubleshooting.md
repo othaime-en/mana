@@ -87,7 +87,7 @@ Empty endpoints mean no Ready pod matches the selector `app=orchestrator`. From 
 
 - Validation errors crash the pod at startup (table above). The accepted ranges are in [Configuration Guide](../configuration/overview.md#validation-rules).
 - Settings are read only at startup. After a change, `kubectl rollout restart deployment/orchestrator -n orchestrator` and confirm with `curl $MANA/config`.
-- `kubectl set env` changes are overwritten by the next `kubectl apply` or `terraform apply`. Update the manifest or Terraform too.
+- `kubectl set env` changes are overwritten by the next apply of the manifests. Update the manifest too.
 - Only variables listed in [Environment Variables](../configuration/environment-variables.md) exist. `LOG_LEVEL` and `ENABLE_AUDIT_LOGGING` are applied at startup.
 - With Terraform, `GITHUB_TOKEN` and `GITHUB_REPO` are not set on the orchestrator; `github_integration` in `/health` will be `false`.
 
@@ -137,7 +137,7 @@ The orchestrator calls pod IPs directly. Check:
 1. Pods carry the label `app=<deployment name>` (otherwise: `No pods found`).
 2. `HEALTH_CHECK_PORT` and `HEALTH_CHECK_PATH` match the application.
 3. The response is HTTP 200 with JSON containing `"status": "healthy"`.
-4. **NetworkPolicies** allow the orchestrator namespace to reach the application pods. The shipped sample-app policy admits `orchestrator` pods, `monitoring` and `ingress-nginx` on port 5000; if you changed `HEALTH_CHECK_PORT`, change the policy too.
+4. **NetworkPolicies** allow the orchestrator namespace to reach the application pods. The shipped sample-app policy admits `orchestrator` pods, `monitoring` and `envoy-gateway-system` on port 5000; if you changed `HEALTH_CHECK_PORT`, change the policy too.
 
 ### GitHub API problems
 

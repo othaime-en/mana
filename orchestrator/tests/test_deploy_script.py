@@ -73,6 +73,16 @@ def test_a_named_image_replaces_the_live_one(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert {image_of(app) for app in apps.values()} == {"repo/app:2.0.0"}
+    assert {app["spec"]["template"]["metadata"]["labels"]["version"] for app in apps.values()} == {"2.0.0"}
+
+
+def test_a_first_cluster_deploy_needs_named_images(tmp_path):
+    result, apps = deploy(
+        tmp_path, "--env", "production", context="arn:aws:eks:us-east-1:1:cluster/mana-production"
+    )
+
+    assert result.returncode == 1 and not apps
+    assert "--app-image" in result.stderr
 
 
 def test_the_render_directory_is_removed(tmp_path):

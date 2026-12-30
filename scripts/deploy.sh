@@ -101,9 +101,17 @@ pin() { # namespace deployment requested-image
   local namespace=$1 name=$2 image=$3 version=""
   if [[ -z $image ]]; then
     image=$(live "$namespace" "$name" "{.spec.template.spec.containers[?(@.name==\"$name\")].image}")
-    [[ -n $image ]] || return 0
+    if [[ -z $image ]]; then
+      [[ $environment == local ]] && return 0
+      # A mutable fallback tag could never serve as a rollback target
+      die "first deploy of $namespace/$name: pass --app-image and --orchestrator-image"
+    fi
     version=$(live "$namespace" "$name" '{.spec.template.metadata.labels.version}')
     log "Keeping $namespace/$name on $image"
+  else
+    local tag=${image%@*}
+    tag=${tag##*/}
+    [[ $tag != *:* ]] || version=${tag##*:}
   fi
   patches+="  - target: {kind: Deployment, name: $name, namespace: $namespace}
     patch: |-

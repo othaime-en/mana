@@ -26,7 +26,11 @@ esac
 CURL = """#!/usr/bin/env bash
 url="${@: -1}"
 case "$url" in
-  http://app.test/*) echo "$url" >> "$STUB_DIR/load" ;;
+  http://app.test/*)
+    [[ -z ${STUB_HANG_LOAD:-} ]] || echo $$ > "$STUB_DIR/in_flight"
+    echo "$url" >> "$STUB_DIR/load"
+    [[ -z ${STUB_HANG_LOAD:-} ]] || exec /bin/sleep 5
+    ;;
   */metrics) printf 'mana_recovery_duration_seconds_sum{namespace="production"} 2.5\\nmana_recovery_duration_seconds_count{namespace="production"} 1\\n' ;;
   */deployment/*)
     if [[ -n ${STUB_AWAIT_LOAD:-} ]]; then
@@ -330,3 +334,14 @@ def test_the_timeout_can_still_be_chosen_for_a_verification_mode(run):
 
     assert result.returncode == 1
     assert "no outcome after 0s (last status: verifying)" in result.stderr
+
+
+def test_a_request_in_flight_is_stopped_with_the_script(run):
+    result, tmp = run(
+        "errors", "--yes", "--load-url", LOAD, STUB_ROLLOUT_EXIT="0",
+        STUB_STATES="rolled_back", STUB_AWAIT_LOAD="1", STUB_HANG_LOAD="1",
+    )
+
+    assert result.returncode == 0, result.stderr
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp / "in_flight").read_text()), 0)

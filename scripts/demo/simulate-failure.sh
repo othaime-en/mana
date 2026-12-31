@@ -183,7 +183,17 @@ if $verified; then
   kubectl -n "$namespace" rollout status "deployment/$app" --timeout=120s \
     || fail "the rollout of $bad_version did not complete; mode $mode is meant to leave the pods healthy"
   echo "Sending requests to $load_url while Mana verifies the deployment"
-  ( while :; do curl -sS -o /dev/null --max-time 5 "$load_url" || true; sleep 0.1; done ) >/dev/null 2>&1 &
+  # Killing the loop alone would orphan the request in flight, so it stops its own children.
+  # They run in the background because a trap cannot interrupt a foreground command.
+  (
+    trap 'kill $(jobs -p) 2>/dev/null; wait; exit 0' TERM
+    while :; do
+      curl -sS -o /dev/null --max-time 5 "$load_url" &
+      wait "$!" || true
+      sleep 0.1 &
+      wait "$!" || true
+    done
+  ) >/dev/null 2>&1 &
   load_pid=$!
   echo "Reporting success to Mana (the pipeline's own checks pass)"
   started="$(date +%s)"

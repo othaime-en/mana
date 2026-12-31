@@ -12,7 +12,7 @@ How to get a working development environment for MANA, run the tests, and exerci
 | kubectl          | 1.28+      | Cluster interaction         |
 | Kind or Minikube | recent     | Local Kubernetes            |
 | Terraform        | 1.5+       | Infrastructure modules      |
-| Helm             | 3.x        | `scripts/deploy.sh` (Redis) |
+| Helm             | 3.x        | the monitoring stack, through Terraform |
 | make             | any        | Shortcuts                   |
 | jq, curl         | any        | Examples and scripts        |
 
@@ -119,46 +119,37 @@ make load-images                                    # kind/minikube image load
 kubectl create namespace production
 kubectl create namespace orchestrator
 kubectl create secret generic github-token --from-literal=token=dummy -n orchestrator
-kubectl apply -f orchestrator/k8s/ -n orchestrator
-kubectl apply -f sample-app/k8s/ -n production
-kubectl rollout status deployment/orchestrator -n orchestrator
-make port-forward-orchestrator                      # in another terminal
+scripts/deploy.sh --env local
 ```
 
 Notes:
 
 - `make setup` and `make setup-cluster` call scripts that are not in the repository yet; use the commands above.
-- The sample-app Ingress requires an ingress controller; skip it with `kubectl apply -f sample-app/k8s/deployment.yaml` and delete the Ingress if you do not have one, or use port-forwarding.
-- Alternatively `./scripts/deploy.sh --skip-monitoring` does the whole sequence (see the [CLI Reference](../reference/cli.md#scriptsdeploysh)); it needs Terraform and Helm.
+- `scripts/deploy.sh` needs Terraform; see [Environments and Delivery](../getting-started/environments.md).
 
 ### Try the self-healing loop
 
+With `ORCHESTRATOR_URL`, `MANA_WEBHOOK_SECRET` and `MANA_API_KEY` exported as in the [Quick Start](../getting-started/quick-start.md#3-check-that-it-works):
+
 ```bash
-export MANA=http://localhost:8000
-# 1. Record a known-good version
-curl -s -X POST $MANA/webhook/deployment -H 'Content-Type: application/json' \
-  -d '{"deployment_id":"d1","namespace":"production","app_name":"sample-app","version":"1.0.0","status":"success"}'
-# 2. Report a failure for a newer version
-curl -s -X POST $MANA/webhook/deployment -H 'Content-Type: application/json' \
-  -d '{"deployment_id":"d2","namespace":"production","app_name":"sample-app","version":"1.1.0","status":"failed","failure_type":"health_check_failure","metadata":{"workflow_run_id":"1"}}'
-# 3. Inspect
-curl -s $MANA/deployment/d2 | jq
+MANA_DEPLOYMENT_ID=d1 MANA_NAMESPACE=production MANA_VERSION=1.0.0 MANA_STATUS=success scripts/notify-orchestrator.sh
+MANA_DEPLOYMENT_ID=d2 MANA_NAMESPACE=production MANA_VERSION=1.1.0 MANA_STATUS=failed \
+  MANA_FAILURE_TYPE=health_check_failure scripts/notify-orchestrator.sh
+curl -s -H "X-API-Key: $MANA_API_KEY" $ORCHESTRATOR_URL/deployment/d2 | jq
 ```
 
-Repeat step 2 with the same `deployment_id` to walk through the retry and, on the second failure, the rollback (the default policy retries a `deployment_failure` once). Retries need `GITHUB_TOKEN`/`GITHUB_REPO` to trigger a real re-run; without them the response still says `retry`, and the orchestrator logs the error.
+`d2` is rolled back only if `1.1.0` is the image tag that is live; otherwise the answer is `skip`.
 
 ## 6. Terraform
 
 ```bash
-cd terraform
-terraform fmt -recursive
-terraform init -backend=false
-terraform validate
-./validate-terraform.sh
-terraform plan -var="environment=local" -var="enable_staging=false" -var="enable_monitoring=false"
+terraform fmt -check -recursive terraform
+terraform -chdir=terraform/environments/local init -backend=false
+terraform -chdir=terraform/environments/local validate
+scripts/validate-manifests.sh      # needs kustomize and kubeconform
 ```
 
-Use `terraform init -backend=false` for validation without touching state. State is local (`terraform.tfstate`); never commit it, since it can contain secrets.
+Never commit state: it can contain secrets.
 
 ## 7. Documentation
 
@@ -177,10 +168,11 @@ Admonitions (`!!! note`), tabs (`=== "Title"`), task lists and `mermaid` fences 
 ```text
 orchestrator/   FastAPI service (src/, tests/, k8s/, Dockerfile)
 sample-app/     Flask target app (src/, tests/, k8s/, Dockerfile)
-terraform/      Modules: namespaces, sample-app, orchestrator, security, monitoring
+terraform/      environments/, modules/ (eks, gateway, monitoring, runners), bootstrap/
 kubernetes/     Standalone security manifests
 monitoring/     Prometheus, Grafana, Loki, Alloy, Alertmanager configs
-scripts/        deploy.sh
+kubernetes/     overlays/, apps/, security/, gateway/
+scripts/        deploy.sh, terraform.sh, validate-manifests.sh
 .github/        Workflows
 docs/           This documentation
 ```

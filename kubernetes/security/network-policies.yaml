@@ -60,7 +60,7 @@ spec:
               kubernetes.io/metadata.name: monitoring
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ingress-nginx
+              kubernetes.io/metadata.name: envoy-gateway-system
       ports:
         - {protocol: TCP, port: 5000}
   egress:
@@ -98,7 +98,7 @@ spec:
               kubernetes.io/metadata.name: monitoring
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ingress-nginx
+              kubernetes.io/metadata.name: envoy-gateway-system
       ports:
         - {protocol: TCP, port: 5000}
   egress:

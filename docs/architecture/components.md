@@ -110,7 +110,7 @@ Supporting modules:
 
 **Failure simulation.** `FAILURE_RATE` (0.0 to 1.0) makes `GET /` and `GET /api/data` return HTTP 500 with that probability. It does not affect `/health` or `/ready`, so simulated failures show up in smoke tests and error-rate metrics, not in Kubernetes probes or the orchestrator's health check.
 
-**Kubernetes manifest** (`sample-app/k8s/deployment.yaml`): 3 replicas, rolling update (`maxSurge: 1`, `maxUnavailable: 1`), non-root security context with all capabilities dropped, resource requests/limits, Prometheus scrape annotations, plus a Service, Ingress (`sample-app.local`), PodDisruptionBudget (`minAvailable: 2`) and HorizontalPodAutoscaler (3 to 10 replicas).
+**Kubernetes manifest** (`sample-app/k8s/deployment.yaml`): 3 replicas, rolling update (`maxSurge: 1`, `maxUnavailable: 1`), non-root security context with all capabilities dropped, resource requests/limits, Prometheus scrape annotations, plus a Service, a Gateway API `HTTPRoute` (`sample-app.local`), PodDisruptionBudget (`maxUnavailable: 1`) and HorizontalPodAutoscaler (3 to 10 replicas).
 
 ---
 
@@ -125,22 +125,22 @@ All workflows live in `.github/workflows/`. See [CI/CD Integration](../usage/cic
 | `local-deployment-test.yml` | called by main pipeline                        | Deploys the new image to an ephemeral Kind cluster and runs health checks                                                               |
 | `deploy-environment.yml`    | called by main pipeline (manual dispatch only) | Deploys to `staging` or `production` with `kubectl`, runs health and smoke checks, then reports the result to the orchestrator          |
 | `security-scan.yml`         | weekly, PRs, manual                            | Snyk dependency scan, Trivy image scan, Bandit code scan                                                                                |
+| `validate-infrastructure.yml` | changes to Terraform, manifests or scripts   | Terraform format and validate, manifest schema checks and a server-side dry run on Kind                                                 |
 
 ---
 
-## Terraform
+## Infrastructure and Workloads
 
-`terraform/` provisions the whole stack against whichever cluster `~/.kube/config` points at.
+Terraform owns infrastructure and platform charts; Kustomize owns workloads. See [Environments and Delivery](../getting-started/environments.md).
 
-| Module         | Creates                                                                                                                      |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `namespaces`   | `production`, `staging`, `canary`, `orchestrator`, `monitoring` (each labelled `name=<namespace>`)                           |
-| `sample-app`   | Deployment, Service, Ingress, HPA and related resources for the sample app                                                   |
-| `orchestrator` | ServiceAccount, a Role and RoleBinding per managed namespace, ConfigMap, generated Secret, Redis StatefulSet and Services, orchestrator Deployment and PodDisruptionBudget                |
-| `security`     | NetworkPolicies, ResourceQuotas and LimitRanges                                                                              |
-| `monitoring`   | `kube-prometheus-stack` and `loki-stack` Helm releases, ServiceMonitors, one `PrometheusRule` built from `monitoring/prometheus/*.yml` and one dashboard ConfigMap per file in `monitoring/grafana/dashboards` |
-
-State is stored locally by default (`backend.tf` includes a commented S3 + DynamoDB example for production). Inputs are documented in the [Configuration Reference](../reference/configuration.md#terraform-variables).
+| Path | Creates |
+| ---- | ------- |
+| `terraform/bootstrap` | The S3 state bucket |
+| `terraform/modules/eks` | VPC, EKS with NetworkPolicy enforcement, EBS CSI driver, metrics-server |
+| `terraform/modules/monitoring` | `kube-prometheus-stack` (with the rules and ServiceMonitors), `loki-stack`, Alloy, dashboard ConfigMaps |
+| `terraform/modules/gateway` | Envoy Gateway and the Gateway API CRDs |
+| `terraform/modules/runners` | Optional in-cluster GitHub Actions runners |
+| `kubernetes/overlays/` | Namespaces, RBAC, NetworkPolicies, quotas, Gateway, orchestrator, Redis and sample app |
 
 ---
 
@@ -161,8 +161,8 @@ See [Monitoring](../usage/monitoring.md) for metrics, queries and dashboard usag
 
 ## Scripts and Tooling
 
-- `scripts/deploy.sh`: end-to-end deployment (Terraform, images, Redis, orchestrator, sample app, monitoring, smoke tests)
-- `terraform/validate-terraform.sh`: validates the Terraform modules
+- `scripts/deploy.sh`: deploys one environment (Terraform, then the Kustomize overlay)
+- `scripts/terraform.sh`, `scripts/validate-manifests.sh`: AWS Terraform and manifest checks
 - `Makefile`: shortcuts for build, test, deploy, port-forwarding, logs and cleanup
 - `docker-compose.yml`: local stack with Redis, sample app, orchestrator, Prometheus, Grafana, Loki and Alloy
 

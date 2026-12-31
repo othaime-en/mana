@@ -91,43 +91,17 @@ Images are pushed with the workflow's own `GITHUB_TOKEN` (`packages: write`); no
 
 Workflow-level values set in YAML rather than as secrets: `REGISTRY=ghcr.io`, `IMAGE_NAME=<owner>/<repo>/sample-app`. `main-pipeline.yml` also defines `ENABLE_STAGING_DEPLOY` and `ENABLE_PRODUCTION_DEPLOY` (both `false`); the deploy jobs are currently gated by the manual `deploy_target` input rather than these flags.
 
-## Deployment Script and Makefile
+## Deployment Scripts and Makefile
 
-### `scripts/deploy.sh`
+| Variable | Default | Used by |
+| -------- | ------- | ------- |
+| `TERRAFORM` | `terraform` | `deploy.sh`, `terraform.sh` |
+| `TF_STATE_BUCKET` | none (required for AWS) | `terraform.sh` |
+| `AWS_REGION` | `us-east-1` | `terraform.sh` |
+| `CLUSTER_NAME` | `mana-demo` | Kind cluster of `make setup-cluster`, `load-images`, `clean` |
+| `ENV` | `local` | `make deploy`, `deploy-app`, `manifests` |
 
-| Variable         | Default      | Description                                              |
-| ---------------- | ------------ | -------------------------------------------------------- |
-| `NAMESPACE`      | `production` | Target namespace for the sample app (also `--namespace`) |
-| `APP_VERSION`    | `1.0.0`      | Image tag to build and deploy (also `--version`)         |
-| `DEPLOY_TIMEOUT` | `600`        | Seconds to wait for each `kubectl wait`                  |
-
-### `Makefile`
-
-| Variable          | Default                       | Description                                             |
-| ----------------- | ----------------------------- | ------------------------------------------------------- |
-| `CLUSTER_NAME`    | `self-healing-cicd`           | Kind cluster name used by `load-images` and `clean-all` |
-| `NAMESPACE`       | `production`                  | Namespace for app-related targets                       |
-| `APP_VERSION`     | `<git short sha>-<unix time>` | Image tag                                               |
-| `DOCKER_REGISTRY` | `localhost:5000`              | Declared; not currently used by any target              |
-| `REPLICAS`        | none                          | Required by `make scale-app REPLICAS=N`                 |
-
-Override on the command line: `make deploy-app NAMESPACE=staging APP_VERSION=1.2.3`.
-
-## Terraform (`TF_VAR_*`)
-
-Any root variable can be supplied as `TF_VAR_<name>`:
-
-| Variable                   | Equivalent input                                        |
-| -------------------------- | ------------------------------------------------------- |
-| `TF_VAR_environment`       | `environment` (`local`, `dev`, `staging`, `production`) |
-| `TF_VAR_app_version`       | `app_version`                                           |
-| `TF_VAR_replicas`          | `replicas`                                              |
-| `TF_VAR_enable_monitoring` | `enable_monitoring`                                     |
-| `TF_VAR_enable_staging`    | `enable_staging`                                        |
-| `TF_VAR_image_registry`    | `image_registry`                                        |
-| `TF_VAR_failure_rate`      | `failure_rate`                                          |
-
-Details and defaults: [Configuration Reference](../reference/configuration.md#terraform-variables).
+Terraform inputs are listed in the [Configuration Reference](../reference/configuration.md#terraform-variables).
 
 ## Docker Build Arguments
 

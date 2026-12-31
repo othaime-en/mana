@@ -76,7 +76,7 @@ curl -s $MANA/health | jq .github_integration     # true
 
 ### 4. Prepare the target cluster
 
-The deploy job runs `kubectl set image deployment/sample-app sample-app=ghcr.io/<owner>/<repo>/sample-app:<version> -n <namespace>`, so the `sample-app` Deployment (with a container named `sample-app`) must already exist in `staging` and/or `production`, and the cluster must be able to pull from GHCR (an image pull secret if the package is private). Create them with Terraform or `make deploy-app` first.
+The deploy job runs `kubectl set image deployment/sample-app sample-app=ghcr.io/<owner>/<repo>/sample-app:<version> -n <namespace>`, so the `sample-app` Deployment (with a container named `sample-app`) must already exist in `staging` and/or `production`, and the cluster must be able to pull from GHCR (an image pull secret if the package is private). Create them with `scripts/deploy.sh` first. The job verifies the image signature and deploys `tag@sha256`; see [Signed images](../getting-started/environments.md#signed-images) and [Deploy runners](../getting-started/environments.md#deploy-runners).
 
 ### 5. Use GitHub Environments (optional but recommended)
 

@@ -20,14 +20,13 @@ This page is the starting point. It shows where to set values, summarises what y
 
 | Deployment method                 | Where                                                                         | Apply with                                                                                              |
 | --------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Kubernetes manifests              | `env:` list in `orchestrator/k8s/deployment.yaml`                             | `kubectl apply -f orchestrator/k8s/ && kubectl rollout restart deployment/orchestrator -n orchestrator` |
+| Kubernetes manifests | `env:` list in `orchestrator/k8s/deployment.yaml`, or a patch in an overlay | `scripts/deploy.sh --skip-platform`, then restart the Deployment |
 | Quick change on a running cluster | `kubectl set env`                                                             | `kubectl set env deployment/orchestrator MAX_RETRIES=2 -n orchestrator` (triggers a rollout)            |
-| Terraform                         | `max_retries`, `replicas`, `resources` module variables | `terraform apply` (other variables are not exposed yet)                                                 |
 | Docker Compose                    | `environment:` under `services.orchestrator` in `docker-compose.yml`          | `docker compose up -d`                                                                                  |
 | Local process                     | `orchestrator/.env` (copy from `.env.example`) loaded into your shell         | restart `uvicorn`                                                                                       |
 
 !!! note
-Changes made with `kubectl set env` are overwritten the next time you `kubectl apply` the manifest or run Terraform. Update the source of truth too.
+Changes made with `kubectl set env` are overwritten the next time you apply the manifests. Update the source of truth too.
 
 ## What You Can Tune
 

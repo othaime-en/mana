@@ -9,57 +9,21 @@ This walkthrough runs MANA on a local Kind (or Minikube) cluster, deploys the bu
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
 - `curl` and [`jq`](https://jqlang.github.io/jq/)
 
-## 1. Create a Cluster and Build the Images
+## 1. Create a Cluster
 
 ```bash
 git clone https://github.com/othaime-en/mana.git
 cd mana
-
 kind create cluster --name mana-demo
-kubectl cluster-info --context kind-mana-demo
-
-docker build -t orchestrator:latest orchestrator/
-docker build -t sample-app:1.0.0 sample-app/
-
-kind load docker-image orchestrator:latest sample-app:1.0.0 --name mana-demo
 ```
-
-??? note "Using Minikube instead"
-`bash
-    minikube start
-    docker build -t orchestrator:latest orchestrator/
-    docker build -t sample-app:1.0.0 sample-app/
-    minikube image load orchestrator:latest
-    minikube image load sample-app:1.0.0
-    `
-Everything else in this guide is the same.
 
 ## 2. Install MANA and the Sample App
 
 ```bash
-# Namespaces carry the Pod Security "restricted" labels; staging and canary exist
-# because the orchestrator's Role is created in all three managed namespaces
-kubectl apply -f kubernetes/security/namespaces.yaml
-kubectl create namespace orchestrator
-
-# Random redis-password, webhook-secret and api-key; nothing is printed
-scripts/create-secrets.sh
-
-# MANA needs this secret to start. The value only matters for real GitHub retries.
-kubectl create secret generic github-token \
-  --from-literal=token=placeholder -n orchestrator
-
-kubectl apply -f orchestrator/k8s/rbac.yaml
-kubectl apply -f orchestrator/k8s/redis.yaml
-kubectl apply -f orchestrator/k8s/policy-configmap.yaml
-kubectl apply -f orchestrator/k8s/deployment.yaml
-kubectl apply -f sample-app/k8s/ -n production
-
-kubectl rollout status deployment/orchestrator -n orchestrator --timeout=180s
-kubectl rollout status deployment/sample-app   -n production   --timeout=180s
+scripts/deploy.sh --env local --skip-monitoring
 ```
 
-The orchestrator waits 60 seconds before its first probe, so allow a minute or two. If the sample app's Ingress or HPA warn about a missing controller or metrics server, you can ignore them for this demo.
+This builds and loads both images, installs Envoy Gateway with Terraform (confirm the plan when asked), applies `kubernetes/overlays/local` and creates random secrets without printing them. With Minikube, run `minikube start` instead of the `kind` command. The orchestrator waits for Redis, so allow a minute or two.
 
 ## 3. Check That It Works
 
@@ -82,11 +46,11 @@ Webhooks must be signed and operator endpoints need the API key, see [Authentica
   "status": "healthy",
   "redis": "healthy",
   "kubernetes": "healthy",
-  "github_integration": true
+  "github_integration": false
 }
 ```
 
-(`github_integration` is `true` because the manifest sets both `GITHUB_TOKEN` and `GITHUB_REPO`. The token is a placeholder, so any real re-run request to GitHub will be rejected; that is expected in this demo. See [Orchestrator Configuration](../configuration/orchestrator.md#github-integration).)
+(`github_integration` is `false` until you create the `github-token` secret, so a retry cannot re-run a real workflow; that is expected in this demo. See [Orchestrator Configuration](../configuration/orchestrator.md#github-integration).)
 
 Open <http://localhost:8000/docs> for the API schema (the endpoints it lists still need the credentials above), and check the sample app:
 

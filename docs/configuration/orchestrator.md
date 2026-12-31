@@ -167,15 +167,11 @@ Both values are loaded and validated into the config object, but the logging set
     Edit the `env:` list in `orchestrator/k8s/deployment.yaml`, then:
 
     ```bash
-    kubectl apply -f orchestrator/k8s/ -n orchestrator
+    scripts/deploy.sh --env local --skip-platform --skip-build
     kubectl rollout restart deployment/orchestrator -n orchestrator
     ```
 
     Remember to change `GITHUB_REPO` (marked `# REPLACE THIS`) to your repository.
-
-=== "Terraform"
-
-    The `orchestrator` module exposes `max_retries` (plus `replicas`, `resources` and Redis options). The Deployment it creates sets only `PORT`, `REDIS_HOST`, `REDIS_PORT`, `MAX_RETRIES` and `LOG_LEVEL`. It does **not** set `GITHUB_TOKEN` or `GITHUB_REPO`, so a Terraform-deployed orchestrator has no GitHub integration (retries cannot trigger re-runs) until you add them. See [Configuration Reference](../reference/configuration.md#terraform-variables).
 
 ## Presets
 

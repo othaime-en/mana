@@ -1,10 +1,3 @@
-# terraform/modules/monitoring/main.tf
-variable "enabled" {
-  description = "Enable monitoring stack"
-  type        = bool
-  default     = true
-}
-
 resource "random_password" "grafana_admin" {
   length  = 32
   special = false
@@ -12,66 +5,79 @@ resource "random_password" "grafana_admin" {
 
 # Prometheus
 resource "helm_release" "prometheus" {
-  count = var.enabled ? 1 : 0
-  
-  name       = "prometheus"
-  repository = "https://prometheus-community.github.io/helm-charts"
-  chart      = "kube-prometheus-stack"
-  namespace  = "monitoring"
-  version    = "54.0.0"
-  
+  name             = "prometheus"
+  repository       = "https://prometheus-community.github.io/helm-charts"
+  chart            = "kube-prometheus-stack"
+  namespace        = "monitoring"
+  create_namespace = true
+  version          = var.kube_prometheus_stack_version
+
   values = [
-    file("${path.module}/values/prometheus-values.yaml")
+    file("${path.module}/values/prometheus-values.yaml"),
+    yamlencode({
+      prometheus = {
+        prometheusSpec = {
+          resources = {
+            requests = { cpu = "250m", memory = var.prometheus_memory_request }
+            limits   = { cpu = "1000m", memory = var.prometheus_memory_limit }
+          }
+        }
+        additionalServiceMonitors = local.service_monitors
+      }
+      additionalPrometheusRulesMap = {
+        mana = { groups = local.rule_groups }
+      }
+    }),
   ]
-  
-  set {
-    name  = "prometheus.prometheusSpec.retention"
-    value = "7d"
-  }
-  
-  set {
-    name  = "prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage"
-    value = "10Gi"
-  }
-  
-  set_sensitive {
-    name  = "grafana.adminPassword"
-    value = random_password.grafana_admin.result
-  }
+
+  set = [
+    {
+      name  = "prometheus.prometheusSpec.retention"
+      value = "7d"
+    },
+    {
+      name  = "prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage"
+      value = "10Gi"
+    },
+  ]
+
+  set_sensitive = [
+    {
+      name  = "grafana.adminPassword"
+      value = random_password.grafana_admin.result
+    },
+  ]
 }
 
 # Loki for log aggregation
 resource "helm_release" "loki" {
-  count = var.enabled ? 1 : 0
-  
   name       = "loki"
   repository = "https://grafana.github.io/helm-charts"
   chart      = "loki-stack"
   namespace  = "monitoring"
   version    = "2.9.11"
-  
-  set {
-    name  = "loki.enabled"
-    value = "true"
-  }
-  
-  set {
-    name  = "promtail.enabled"
-    value = "false" # Promtail is end-of-life; Alloy ships the logs
-  }
-  
-  set {
-    name  = "grafana.enabled"
-    value = "false"  # Using Grafana from prometheus stack
-  }
+  depends_on = [helm_release.prometheus]
+
+  set = [
+    {
+      name  = "loki.enabled"
+      value = "true"
+    },
+    {
+      name  = "promtail.enabled"
+      value = "false" # Promtail is end-of-life; Alloy ships the logs
+    },
+    {
+      name  = "grafana.enabled"
+      value = "false" # Using Grafana from prometheus stack
+    },
+  ]
 }
 
 # Alloy ships pod logs and cluster events to Loki. loki.source.kubernetes reads
 # logs through the API server, so a single replica is right: a DaemonSet would
 # send every pod's logs once per node.
 resource "helm_release" "alloy" {
-  count = var.enabled ? 1 : 0
-
   name       = "alloy"
   repository = "https://grafana.github.io/helm-charts"
   chart      = "alloy"
@@ -107,70 +113,6 @@ resource "helm_release" "alloy" {
   depends_on = [helm_release.loki]
 }
 
-# ServiceMonitor for sample app
-resource "kubernetes_manifest" "sample_app_service_monitor" {
-  count = var.enabled ? 1 : 0
-  
-  manifest = {
-    apiVersion = "monitoring.coreos.com/v1"
-    kind       = "ServiceMonitor"
-    metadata = {
-      name      = "sample-app-monitor"
-      namespace = "production"
-      labels = {
-        app     = "sample-app"
-        release = "prometheus"
-      }
-    }
-    spec = {
-      selector = {
-        matchLabels = {
-          app = "sample-app"
-        }
-      }
-      endpoints = [
-        {
-          port     = "http"
-          path     = "/metrics"
-          interval = "30s"
-        }
-      ]
-    }
-  }
-}
-
-# ServiceMonitor for orchestrator
-resource "kubernetes_manifest" "orchestrator_service_monitor" {
-  count = var.enabled ? 1 : 0
-  
-  manifest = {
-    apiVersion = "monitoring.coreos.com/v1"
-    kind       = "ServiceMonitor"
-    metadata = {
-      name      = "orchestrator-monitor"
-      namespace = "orchestrator"
-      labels = {
-        app     = "orchestrator"
-        release = "prometheus"
-      }
-    }
-    spec = {
-      selector = {
-        matchLabels = {
-          app = "orchestrator"
-        }
-      }
-      endpoints = [
-        {
-          port     = "http"
-          path     = "/metrics"
-          interval = "15s"
-        }
-      ]
-    }
-  }
-}
-
 # Rules and dashboards come from monitoring/, the same files Compose mounts
 locals {
   monitoring_dir = "${path.module}/../../../monitoring"
@@ -180,29 +122,26 @@ locals {
     yamldecode(file("${local.monitoring_dir}/prometheus/${file}")).groups
   ])
   dashboard_files = fileset("${local.monitoring_dir}/grafana/dashboards", "*.json")
-}
 
-resource "kubernetes_manifest" "mana_rules" {
-  count = var.enabled ? 1 : 0
-
-  manifest = {
-    apiVersion = "monitoring.coreos.com/v1"
-    kind       = "PrometheusRule"
-    metadata = {
-      name      = "mana-rules"
-      namespace = "monitoring"
-      labels = {
-        release = "prometheus"
-      }
+  # jobLabel makes the job label "sample-app" or "orchestrator", which the alerts select
+  service_monitors = [
+    for app, namespaces in {
+      "sample-app"   = ["production", "staging"]
+      "orchestrator" = ["orchestrator"]
+    } :
+    {
+      name              = "mana-${app}"
+      jobLabel          = "app"
+      selector          = { matchLabels = { app = app } }
+      namespaceSelector = { matchNames = namespaces }
+      endpoints         = [{ port = "http", path = "/metrics", interval = "15s" }]
     }
-    spec = {
-      groups = local.rule_groups
-    }
-  }
+  ]
 }
 
 resource "kubernetes_config_map" "grafana_dashboards" {
-  for_each = var.enabled ? local.dashboard_files : toset([])
+  for_each   = local.dashboard_files
+  depends_on = [helm_release.prometheus]
 
   metadata {
     name      = "mana-dashboard-${trimsuffix(each.value, ".json")}"
@@ -215,15 +154,4 @@ resource "kubernetes_config_map" "grafana_dashboards" {
   data = {
     (each.value) = file("${local.monitoring_dir}/grafana/dashboards/${each.value}")
   }
-}
-
-# Outputs
-output "grafana_url" {
-  description = "Grafana URL"
-  value       = var.enabled ? "http://localhost:3000" : null
-}
-
-output "prometheus_url" {
-  description = "Prometheus URL"
-  value       = var.enabled ? "http://localhost:9090" : null
 }

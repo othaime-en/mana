@@ -15,6 +15,9 @@ on:
       image_tag:
         description: 'Full image tag'
         value: ${{ jobs.build.outputs.image_tag }}
+      app_digest:
+        description: 'Digest of the pushed, signed sample-app image (empty when not pushed)'
+        value: ${{ jobs.build.outputs.app_digest }}
 
 env:
   REGISTRY: ghcr.io
@@ -67,9 +70,11 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       image_tag: ${{ steps.meta.outputs.tags }}
+      app_digest: ${{ steps.push-app.outputs.digest }}
 
     steps:
       - name: Checkout code
@@ -179,6 +184,7 @@ jobs:
 
       # Build orchestrator
       - name: Build orchestrator image
+        id: build-orchestrator
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: ./orchestrator
@@ -194,6 +200,7 @@ jobs:
 
       # Push sample-app (if enabled)
       - name: Push sample-app image
+        id: push-app
         if: inputs.push-images
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
@@ -205,6 +212,40 @@ jobs:
             APP_VERSION=${{ steps.version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Sign by digest with the workflow's OIDC identity; no key to store or rotate
+      - name: Install cosign
+        if: inputs.push-images
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Generate sample-app SBOM
+        if: inputs.push-images
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push-app.outputs.digest }}
+          format: spdx-json
+          output-file: sbom-sample-app.spdx.json
+          artifact-name: sbom-sample-app.spdx.json
+
+      - name: Generate orchestrator SBOM
+        if: inputs.push-images
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.REGISTRY }}/${{ github.repository }}/orchestrator@${{ steps.build-orchestrator.outputs.digest }}
+          format: spdx-json
+          output-file: sbom-orchestrator.spdx.json
+          artifact-name: sbom-orchestrator.spdx.json
+
+      - name: Sign images and attest their SBOMs
+        if: inputs.push-images
+        env:
+          APP_REF: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push-app.outputs.digest }}
+          ORCHESTRATOR_REF: ${{ env.REGISTRY }}/${{ github.repository }}/orchestrator@${{ steps.build-orchestrator.outputs.digest }}
+        run: |
+          cosign sign --yes "$APP_REF"
+          cosign attest --yes --type spdxjson --predicate sbom-sample-app.spdx.json "$APP_REF"
+          cosign sign --yes "$ORCHESTRATOR_REF"
+          cosign attest --yes --type spdxjson --predicate sbom-orchestrator.spdx.json "$ORCHESTRATOR_REF"
 
       # Notify on failures
       - name: Notify orchestrator on failure

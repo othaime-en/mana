@@ -53,81 +53,19 @@ The manifest uses `image: orchestrator:latest` with `imagePullPolicy: IfNotPrese
 
     The CI workflow also publishes `ghcr.io/<owner>/<repo>/orchestrator:<version>` and `:latest` on pushes. GHCR packages are private by default, so either make the package public or add an `imagePullSecret` to the ServiceAccount or pod spec.
 
-### 2. Create namespaces and the GitHub secret
+### 2. Deploy
 
 ```bash
-kubectl apply -f kubernetes/security/namespaces.yaml     # production, staging, canary with Pod Security labels
-kubectl create namespace orchestrator
-
-scripts/create-secrets.sh                                # random redis-password, webhook-secret, api-key
-
-kubectl create secret generic github-token \
-  --from-literal=token="$GITHUB_TOKEN" \
-  -n orchestrator
+# edit GITHUB_REPO in orchestrator/k8s/deployment.yaml to match
+scripts/deploy.sh --env local
 ```
 
-The orchestrator Deployment reads `GITHUB_TOKEN` from this secret, so the pods will not start (`CreateContainerConfigError`) if it is missing. If you do not want retries, create the secret with any placeholder value; rollbacks do not need GitHub.
-
-### 3. Set your repository
-
-Edit `orchestrator/k8s/deployment.yaml`:
-
-```yaml
-- name: GITHUB_REPO
-  value: "your-org/your-repo" # ships as othaime-en/mana
-```
-
-Review the other values in the same `env:` block (see [Configuration](../configuration/orchestrator.md)).
-
-### 4. Apply
+See [Environments and Delivery](environments.md) for AWS, redeploying and the upgrade notes. To enable retries, create the GitHub token secret; without it the orchestrator starts and rollbacks still work:
 
 ```bash
-kubectl apply -f orchestrator/k8s/rbac.yaml
-kubectl apply -f orchestrator/k8s/redis.yaml
-kubectl apply -f orchestrator/k8s/policy-configmap.yaml
-kubectl apply -f orchestrator/k8s/deployment.yaml
-kubectl rollout status deployment/orchestrator -n orchestrator --timeout=180s
+kubectl -n orchestrator create secret generic github-token --from-literal=token="$GITHUB_TOKEN"
+kubectl -n orchestrator rollout restart deployment/orchestrator
 ```
-
-(`kubectl apply -f orchestrator/k8s/ -n orchestrator` applies all of them in one go. The Deployment mounts the `mana-policy` ConfigMap, so the pods stay in `ContainerCreating` until it exists.) The readiness and liveness probes wait 60 seconds before the first check, so allow a minute or two.
-
-### 5. Deploy your target application
-
-For a first test deploy the bundled sample app:
-
-```bash
-docker build -t sample-app:1.0.0 sample-app/       # and load it as in step 1
-kubectl apply -f sample-app/k8s/ -n production
-```
-
-## Method 2: Terraform
-
-```bash
-cd terraform
-terraform init
-terraform plan  -var="environment=local" -var="enable_staging=false"
-terraform apply -var="environment=local" -var="enable_staging=false"
-```
-
-This creates all namespaces (`production`, `staging`, `canary`, `orchestrator`, `monitoring`), the sample app, the orchestrator with Redis, NetworkPolicies and quotas, and (unless `enable_monitoring=false`) Prometheus, Grafana and Loki. Terraform expects the images to be available to the cluster as well; set `image_registry` if they live in a registry.
-
-Differences from the manual manifests:
-
-- Terraform sets only `PORT`, `REDIS_HOST`, `REDIS_PORT`, `MAX_RETRIES` and `LOG_LEVEL` on the orchestrator. Add `GITHUB_TOKEN` and `GITHUB_REPO` yourself to enable retries.
-- Do not mix `kubectl apply` and Terraform on the same resources; pick one to avoid drift.
-- State is local by default. For teams, switch `backend.tf` to the S3 and DynamoDB example it contains.
-
-See the [Configuration Reference](../reference/configuration.md#terraform-variables) for all variables.
-
-## Method 3: `scripts/deploy.sh`
-
-Runs Terraform, builds and loads images, deploys Redis (via Helm), the orchestrator and the sample app, installs monitoring and runs smoke tests:
-
-```bash
-./scripts/deploy.sh --skip-monitoring
-```
-
-Read the notes in the [CLI Reference](../reference/cli.md#scriptsdeploysh) first; the script assumes Terraform, Helm and a local cluster, and it creates a Redis the orchestrator does not use by default.
 
 ## Using an External Redis
 
@@ -161,26 +99,15 @@ Then:
 
 ```bash
 git pull
-docker build -t orchestrator:latest orchestrator/          # load or push as above
-kubectl apply -f orchestrator/k8s/
-kubectl rollout restart deployment/orchestrator -n orchestrator
-kubectl rollout status deployment/orchestrator -n orchestrator
+scripts/deploy.sh --env local                       # keeps the live versions
+kubectl -n orchestrator rollout restart deployment/orchestrator
 ```
 
-Restart the pods after any configuration change; settings are read only at startup. Deployment records in Redis expire after 24 hours and are not affected by an upgrade, and `last_successful:*` keys persist as long as Redis does.
+Settings are read only at startup. Deployment records in Redis expire after 24 hours, and `last_successful:*` keys persist on the Redis volume.
 
 ## Uninstalling
 
-```bash
-kubectl delete -f orchestrator/k8s/redis.yaml
-kubectl delete -f orchestrator/k8s/deployment.yaml
-kubectl delete -f orchestrator/k8s/policy-configmap.yaml --ignore-not-found
-kubectl delete -f orchestrator/k8s/rbac.yaml --ignore-not-found
-kubectl delete clusterrole orchestrator-role --ignore-not-found     # only from versions before namespaced RBAC
-kubectl delete clusterrolebinding orchestrator-binding --ignore-not-found
-```
-
-Delete `redis.yaml` first: `deployment.yaml` also defines the `orchestrator` namespace, so removing it deletes everything inside, including the `github-token` secret. It also removes the ServiceAccount it defines; the explicit `clusterrole` commands only matter for installs made before namespaced RBAC. With Terraform, run `terraform destroy` (this removes **all** modules, including your sample apps and monitoring).
+`make clean` deletes the local Kind cluster. On AWS follow the destroy order in [Environments and Delivery](environments.md#aws).
 
 ## Troubleshooting Installation
 

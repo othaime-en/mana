@@ -35,3 +35,11 @@ tests/test-results/
 # Doc site
 site/
 .tools/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+kubernetes/.render-*/

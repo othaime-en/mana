@@ -11,6 +11,10 @@ on:
         description: 'Version to deploy'
         required: true
         type: string
+      image-digest:
+        description: 'Digest of the signed sample-app image'
+        required: true
+        type: string
       namespace:
         description: 'Kubernetes namespace'
         required: true
@@ -34,9 +38,12 @@ env:
 jobs:
   deploy:
     name: Deploy to ${{ inputs.environment }}
-    runs-on: ubuntu-latest
+    # Set the repository variable DEPLOY_RUNNER to the in-cluster scale set (mana-deploy)
+    # to reach a private cluster without a kubeconfig secret.
+    runs-on: ${{ vars.DEPLOY_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
+      packages: read
 
     environment:
       name: ${{ inputs.environment }}
@@ -46,6 +53,35 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Self-hosted runner images do not all ship Python, which signs the webhooks
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Only an image signed by this repository's build workflow, on this ref, is deployed
+      - name: Verify image signature and SBOM
+        env:
+          DIGEST: ${{ inputs.image-digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::No image digest to deploy"; exit 1; }
+          ref="${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
+          identity="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/build-and-test.yml@${GITHUB_REF}"
+          issuer="https://token.actions.githubusercontent.com"
+          cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$ref" > /dev/null
+          cosign verify-attestation --type spdxjson --certificate-identity "$identity" \
+            --certificate-oidc-issuer "$issuer" "$ref" > /dev/null
+
       - name: Derive deployment identity
         id: identity
         env:
@@ -54,23 +90,27 @@ jobs:
           echo "deployment_id=deploy-${GITHUB_RUN_ID}-${NAMESPACE}" >> "$GITHUB_OUTPUT"
 
       - name: Set up kubectl
-        uses: azure/setup-kubectl@901a10e89ea615cf61f57ac05cecdf23e7de06d8 # v3.2
+        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
         with:
-          version: "v1.28.0"
+          version: "v1.36.2"
 
       - name: Configure kubectl
         env:
           KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG }}
         run: |
           if [ -z "$KUBE_CONFIG_B64" ]; then
-            echo "Error: KUBE_CONFIG secret not configured"
-            exit 1
+            # In a runner pod, kubectl uses the pod's ServiceAccount
+            if [ -z "${KUBERNETES_SERVICE_HOST:-}" ]; then
+              echo "::error::Set the KUBE_CONFIG secret, or run on an in-cluster runner (DEPLOY_RUNNER)"
+              exit 1
+            fi
+          else
+            umask 077
+            printf '%s' "$KUBE_CONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+            echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+            export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
           fi
-
-          umask 077
-          printf '%s' "$KUBE_CONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
-          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
-          KUBECONFIG="$RUNNER_TEMP/kubeconfig" kubectl cluster-info
+          kubectl version
 
       - name: Notify deployment start
         id: start
@@ -97,7 +137,7 @@ jobs:
         id: deploy
         env:
           NAMESPACE: ${{ inputs.namespace }}
-          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ inputs.version }}
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ inputs.version }}@${{ inputs.image-digest }}
         run: |
           kubectl set image deployment/sample-app "sample-app=${IMAGE}" -n "$NAMESPACE"
 

@@ -92,6 +92,7 @@ spec:
             secretKeyRef:
               name: github-token
               key: token
+              optional: true
         - name: GITHUB_REPO
           value: "othaime-en/mana"  # REPLACE THIS
         - name: JOB_LEASE_SECONDS
@@ -164,6 +165,8 @@ kind: Service
 metadata:
   name: orchestrator-service
   namespace: orchestrator
+  labels:
+    app: orchestrator
 spec:
   selector:
     app: orchestrator

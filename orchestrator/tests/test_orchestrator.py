@@ -483,7 +483,7 @@ class TestRollbackGuards:
         rollback.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_rollback_needs_manual_help_when_image_is_pinned_by_digest(self, orchestrator):
+    async def test_rollback_needs_manual_help_when_image_has_no_tag(self, orchestrator):
         result, rollback, _ = await self.fail(
             orchestrator, FailureType.DEPLOYMENT_FAILURE, exhausted_state(), live=None
         )
@@ -554,7 +554,7 @@ class TestLiveVersion:
         ('registry.local:5000/sample-app:1.0.0', '1.0.0'),
         ('sample-app', None),
         ('sample-app@sha256:' + 'a' * 64, None),
-        ('sample-app:1.0.0@sha256:' + 'a' * 64, None),
+        ('sample-app:1.0.0@sha256:' + 'a' * 64, '1.0.0'),
     ])
     def test_get_live_version_reads_the_tag(self, orchestrator, image, expected):
         orchestrator.k8s_apps.read_namespaced_deployment.return_value = deployment_with(
@@ -598,6 +598,14 @@ def serve(orchestrator, *containers, generation=7):
         return patched
 
     orchestrator.k8s_apps.patch_namespaced_deployment.side_effect = apply
+    orchestrator.k8s_apps.list_namespaced_replica_set.return_value.items = []
+
+
+def replicaset(revision, image, name='sample-app'):
+    item = Mock()
+    item.metadata.annotations = {'deployment.kubernetes.io/revision': str(revision)}
+    item.spec.template.spec.containers = [container(name, image)]
+    return item
 
 
 class TestRollbackDeployment:
@@ -647,6 +655,48 @@ class TestRollbackDeployment:
         assert result is True
         body = orchestrator.k8s_apps.patch_namespaced_deployment.call_args.kwargs['body']
         assert body['spec']['template']['spec']['containers'][0]['image'] == expected
+
+    def patched_image(self, orchestrator):
+        body = orchestrator.k8s_apps.patch_namespaced_deployment.call_args.kwargs['body']
+        return body['spec']['template']['spec']['containers'][0]['image']
+
+    def test_reuses_the_digest_of_the_latest_revision_that_ran_the_target(self, orchestrator):
+        old, newer = 'sha256:' + '1' * 64, 'sha256:' + '2' * 64
+        serve(orchestrator, container('sample-app', 'repo/app:1.0.0@sha256:' + 'f' * 64))
+        orchestrator.k8s_apps.list_namespaced_replica_set.return_value.items = [
+            replicaset(2, f'repo/app:0.9.0@{old}'),
+            replicaset(10, f'repo/app:0.9.0@{newer}'),
+            replicaset(11, 'repo/app:1.0.0@sha256:' + 'f' * 64),
+        ]
+
+        result, _ = self.roll_back(orchestrator)
+
+        assert result is True
+        assert self.patched_image(orchestrator) == f'repo/app:0.9.0@{newer}'
+
+    @pytest.mark.parametrize('history', [
+        replicaset(1, 'other/app:0.9.0@sha256:' + '1' * 64),
+        replicaset(1, 'repo/app:0.8.0@sha256:' + '1' * 64),
+        replicaset(1, 'repo/app:0.9.0@sha256:' + '1' * 64, name='sidecar'),
+    ])
+    def test_ignores_history_of_another_repository_tag_or_container(
+        self, orchestrator, history
+    ):
+        serve(orchestrator, container('sample-app', 'repo/app:1.0.0'))
+        orchestrator.k8s_apps.list_namespaced_replica_set.return_value.items = [history]
+
+        self.roll_back(orchestrator)
+
+        assert self.patched_image(orchestrator) == 'repo/app:0.9.0'
+
+    def test_rolls_back_by_tag_when_the_history_cannot_be_read(self, orchestrator):
+        serve(orchestrator, container('sample-app', 'repo/app:1.0.0'))
+        orchestrator.k8s_apps.list_namespaced_replica_set.side_effect = ApiException(status=500)
+
+        result, _ = self.roll_back(orchestrator)
+
+        assert result is True
+        assert self.patched_image(orchestrator) == 'repo/app:0.9.0'
 
     def test_patches_a_single_container_with_a_different_name(self, orchestrator):
         serve(orchestrator, container('web', 'sample-app:1.0.0'))

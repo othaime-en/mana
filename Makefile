@@ -1,12 +1,12 @@
 # Makefile for Self-Healing CI/CD Pipeline
 
-.PHONY: help setup build test deploy clean monitoring logs
+.PHONY: help setup build test deploy deploy-app manifests clean docs
 
 # Variables
-CLUSTER_NAME ?= self-healing-cicd
+CLUSTER_NAME ?= mana-demo
 NAMESPACE ?= production
-APP_VERSION ?= $(shell git rev-parse --short HEAD)-$(shell date +%s)
-DOCKER_REGISTRY ?= localhost:5000
+APP_VERSION ?= 1.0.0
+ENV ?= local
 
 # Colors
 COLOR_RESET = \033[0m
@@ -25,15 +25,10 @@ help: ## Show this help message
 
 ## Setup Commands
 
-setup: setup-tools setup-cluster setup-deps ## Complete setup (tools + cluster + dependencies)
+setup: setup-cluster setup-deps ## Create a Kind cluster and install Python dependencies
 
-setup-tools: ## Install required tools
-	@echo "$(COLOR_BLUE)Installing required tools...$(COLOR_RESET)"
-	@./scripts/install-tools.sh
-
-setup-cluster: ## Setup Kubernetes cluster
-	@echo "$(COLOR_BLUE)Setting up Kubernetes cluster...$(COLOR_RESET)"
-	@./scripts/setup-k8s-cluster.sh
+setup-cluster: ## Create the local Kind cluster
+	@kind create cluster --name $(CLUSTER_NAME)
 
 setup-deps: ## Install Python dependencies
 	@echo "$(COLOR_BLUE)Installing dependencies...$(COLOR_RESET)"
@@ -77,15 +72,9 @@ test-orchestrator: ## Test orchestrator
 	@echo "$(COLOR_BLUE)Testing orchestrator...$(COLOR_RESET)"
 	@cd orchestrator && pytest tests/ -v --cov=src --cov-report=term-missing
 
-test-integration: ## Run integration tests
-	@echo "$(COLOR_BLUE)Running integration tests...$(COLOR_RESET)"
-	@./scripts/run-integration-tests.sh
-
 lint: ## Run linters
 	@echo "$(COLOR_BLUE)Running linters...$(COLOR_RESET)"
-	@flake8 sample-app/src orchestrator/src
-	@pylint sample-app/src orchestrator/src
-	@black --check sample-app/src orchestrator/src
+	@cd sample-app && flake8 src/ --max-line-length=100 --extend-ignore=E203,W503 && black --check src/
 
 format: ## Format code
 	@echo "$(COLOR_BLUE)Formatting code...$(COLOR_RESET)"
@@ -94,35 +83,20 @@ format: ## Format code
 
 ## Deployment Commands
 
-deploy: deploy-infra deploy-app ## Deploy everything
+deploy: ## Deploy platform and workloads: make deploy [ENV=local|dev|production]
+	@./scripts/deploy.sh --env $(ENV)
 
-deploy-infra: ## Deploy infrastructure with Terraform
-	@echo "$(COLOR_BLUE)Deploying infrastructure...$(COLOR_RESET)"
-	@cd terraform && terraform init && terraform apply -auto-approve
+deploy-app: ## Apply the workloads only (keeps the live versions)
+	@./scripts/deploy.sh --env $(ENV) --skip-platform
 
-deploy-app: ## Deploy application
-	@echo "$(COLOR_BLUE)Deploying application...$(COLOR_RESET)"
-	@./scripts/deploy.sh --namespace $(NAMESPACE) --version $(APP_VERSION)
-
-deploy-staging: ## Deploy to staging
-	@$(MAKE) deploy-app NAMESPACE=staging
-
-deploy-production: ## Deploy to production
-	@$(MAKE) deploy-app NAMESPACE=production
-
-rollback: ## Rollback deployment
-	@echo "$(COLOR_YELLOW)Rolling back deployment...$(COLOR_RESET)"
-	@kubectl rollout undo deployment/sample-app -n $(NAMESPACE)
+manifests: ## Render the manifests of an environment
+	@kubectl kustomize kubernetes/overlays/$(ENV)
 
 demo: ## Time an automatic rollback: make demo MODE=crash|unhealthy|unready|oom [DEMO_ARGS=...]
 	@test -n "$(MODE)" || { echo "MODE is required: crash, unhealthy, unready or oom" >&2; exit 2; }
 	@./scripts/demo/simulate-failure.sh $(MODE) --yes --namespace $(NAMESPACE) $(DEMO_ARGS)
 
-## Monitoring Commands
-
-monitoring: ## Setup monitoring stack
-	@echo "$(COLOR_BLUE)Setting up monitoring...$(COLOR_RESET)"
-	@cd terraform && terraform apply -auto-approve -var="enable_monitoring=true"
+## Access Commands
 
 port-forward-app: ## Port forward to application
 	@echo "$(COLOR_GREEN)Forwarding port 8080 -> sample-app...$(COLOR_RESET)"
@@ -192,17 +166,9 @@ scale-app: ## Scale application (use REPLICAS=N)
 
 ## Cleanup Commands
 
-clean: ## Clean up resources
-	@echo "$(COLOR_YELLOW)Cleaning up resources...$(COLOR_RESET)"
-	@kubectl delete namespace production staging canary orchestrator monitoring || true
-
-clean-all: clean ## Clean everything including cluster
-	@echo "$(COLOR_YELLOW)Destroying cluster...$(COLOR_RESET)"
-	@if command -v minikube > /dev/null; then minikube delete; fi
-	@if command -v kind > /dev/null; then kind delete cluster --name $(CLUSTER_NAME); fi
-	@cd terraform && terraform destroy -auto-approve
-
-reset: clean-all setup build deploy ## Complete reset and redeploy
+clean: ## Delete the local Kind cluster and its local Terraform state
+	@kind delete cluster --name $(CLUSTER_NAME)
+	@rm -f terraform/environments/local/terraform.tfstate*
 
 ## Development Commands
 
@@ -221,24 +187,5 @@ dev-test: ## Test in development environment
 
 ## Documentation Commands
 
-docs: ## Generate documentation
-	@echo "$(COLOR_BLUE)Generating documentation...$(COLOR_RESET)"
-	@./scripts/generate-docs.sh
-
-diagram: ## Generate architecture diagram
-	@python scripts/generate-diagram.py
-
-## Performance Commands
-
-benchmark: ## Run performance benchmarks
-	@echo "$(COLOR_BLUE)Running benchmarks...$(COLOR_RESET)"
-	@./scripts/benchmark.sh
-
-load-test: ## Run load tests
-	@echo "$(COLOR_BLUE)Running load tests...$(COLOR_RESET)"
-	@./scripts/load-test.sh
-
-stress-test: ## Run stress tests
-	@echo "$(COLOR_BLUE)Running stress tests...$(COLOR_RESET)"
-	@kubectl run stress-test --image=busybox --restart=Never -- \
-		wget -O- http://sample-app-service.$(NAMESPACE)/api/stress?duration=30
+docs: ## Build the documentation site (strict)
+	@mkdocs build --strict

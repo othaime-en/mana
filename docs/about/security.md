@@ -26,9 +26,9 @@ MANA is a learning and portfolio project. It has not been security audited. Trea
 | Fail-closed start | The orchestrator exits without `WEBHOOK_SECRET` and `API_KEY` (32 characters or more) unless `AUTH_DISABLED=true`, which logs at CRITICAL | `orchestrator/src/config.py` |
 | Generated secrets | `scripts/create-secrets.sh` writes `orchestrator-secrets` with random values and never prints them; Terraform uses `random_password`; no credential is committed | `scripts/`, Terraform |
 | Redis | `--requirepass` from the Secret, client password and optional TLS (`REDIS_TLS`), reachable only from orchestrator pods | `orchestrator/k8s/redis.yaml`, `config.py` |
-| Network segmentation | Default deny in `production`, `staging` and `orchestrator`; explicit allow rules selected with `kubernetes.io/metadata.name`; orchestrator ingress only from `monitoring` and `ci-runners` | `kubernetes/security/network-policies.yaml`, Terraform `security` module |
-| Namespaced RBAC | The orchestrator has `get`/`patch` on Deployments and `list` on ReplicaSets and Pods in `production`, `staging` and `canary` only; a test ties the Role to the Kubernetes calls in the code | `orchestrator/k8s/rbac.yaml`, Terraform `orchestrator` module |
-| Pod hardening | Pod Security `restricted` enforced on `production`, `staging`, `canary`, `orchestrator`; `seccomp` `RuntimeDefault`, read-only root filesystem with an `emptyDir` at `/tmp`, no privilege escalation, all capabilities dropped; no service-account token for the sample app and Redis | manifests, Terraform |
+| Network segmentation | Default deny in `production`, `staging` and `orchestrator`; explicit allow rules selected with `kubernetes.io/metadata.name`; orchestrator ingress only from `monitoring` and `ci-runners` | `kubernetes/security/network-policies.yaml` |
+| Namespaced RBAC | The orchestrator has `get`/`patch` on Deployments and `list` on ReplicaSets and Pods in `production`, `staging` and `canary` only; a test ties the Role to the Kubernetes calls in the code | `orchestrator/k8s/rbac.yaml` |
+| Pod hardening | Pod Security `restricted` enforced on `production`, `staging`, `canary`, `orchestrator`; `seccomp` `RuntimeDefault`, read-only root filesystem with an `emptyDir` at `/tmp`, no privilege escalation, all capabilities dropped; no service-account token for the sample app and Redis | manifests |
 | CI supply chain | Every action pinned to a commit SHA, Dependabot, least-privilege `permissions`, `GITHUB_TOKEN` for the registry, secrets passed through `env:`, blocking `pip-audit`, Trivy (fixable CRITICAL) and Bandit | `.github/` |
 | CI deploy identity | A namespaced `ci-deployer` ServiceAccount and Roles for the deploy workflow | `kubernetes/security/ci-deployer-rbac.yaml` |
 | Resource limits | Requests and limits on every workload; production quota and LimitRange | manifests, `resource-quotas.yaml` |
@@ -51,7 +51,7 @@ For a rotation without rejected webhooks, set `WEBHOOK_SECRET` to `<new>,<old>` 
 2. **Open read endpoints.** `/`, `/health`, `/metrics` and the OpenAPI routes carry no credential, because probes and Prometheus use them. The NetworkPolicy is the control.
 3. **NetworkPolicy enforcement is not proven on a cluster.** `scripts/test-network-policies.sh` and `network-policy-test.yml` check six allowed and seven denied paths on Kind with Calico, but they have not been run. Egress to the API server and `api.github.com` is `0.0.0.0/0` on 443 and 6443; narrow it to the API server address.
 4. **Redis is plain TCP in the cluster and a single instance.** The password and the policy protect it, and data now persists on a volume, but there is no failover and no server-side TLS. Use `REDIS_TLS` with a managed Redis.
-5. **Terraform state holds the generated secrets.** Use an encrypted remote backend (INFRA-09) or an external secret store (Sealed Secrets, External Secrets Operator).
+5. **Terraform state holds the generated secrets.** AWS environments use an encrypted S3 backend; an external secret store would keep them out of state entirely (Sealed Secrets, External Secrets Operator).
 6. **CI credentials are long-lived.** `KUBE_CONFIG` can come from the `ci-deployer` ServiceAccount, but OIDC federation is not implemented, and the self-hosted runner namespace `ci-runners` is an assumption.
 7. **Images are deployed by tag**, there is no SBOM or signature (FEAT-14), and several action majors are old (CI-04).
 8. **`monitoring` has no Pod Security labels** because its charts need privileged pods, and Alertmanager is not deployed (OBS-06).
@@ -70,7 +70,7 @@ For a rotation without rejected webhooks, set `WEBHOOK_SECRET` to `<new>,<old>` 
 - [ ] `GITHUB_TOKEN` is a fine-grained token, scoped to one repository, Actions read/write only, rotated regularly
 - [ ] `KUBE_CONFIG` is built from the `ci-deployer` ServiceAccount, not an admin kubeconfig
 - [ ] Persistent volume for Redis, or a managed Redis with `REDIS_TLS=true`
-- [ ] Terraform state in an encrypted backend
+- [x] Terraform state in an encrypted backend (AWS environments)
 - [ ] Images pinned by digest, signed, with an SBOM (FEAT-14)
 - [ ] Audit logs shipped to Loki or your SIEM with an access policy and retention that fits your needs
 - [ ] Alertmanager wired to a receiver; runbooks written for `WebhookAuthenticationFailures`
